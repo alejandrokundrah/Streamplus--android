@@ -22,6 +22,9 @@ import com.nuvio.app.features.library.LibrarySection
 import com.nuvio.app.features.library.LibrarySortOption
 import com.nuvio.app.features.search.SearchScreen
 import com.nuvio.app.features.settings.SettingsScreen
+import com.nuvio.app.features.streamplus.SpTabWithDetail
+import com.nuvio.app.features.streamplus.StreamPlusCollectionScreen
+import com.nuvio.app.features.streamplus.StreamPlusProfileScreen
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import com.nuvio.app.navigation.AppRoute
 import com.nuvio.app.navigation.NuvioNavigator
@@ -95,6 +98,9 @@ internal data class AppTabActions(
     val onFolderClick: ((collectionId: String, folderId: String) -> Unit)? = null,
     val onRequestedSettingsPageConsumed: () -> Unit = {},
     val onInitialHomeContentRendered: () -> Unit = {},
+    val onSearchClick: () -> Unit = {},
+    val onHomeClick: () -> Unit = {},
+    val onContinueWatchingRemove: ((ContinueWatchingItem) -> Unit)? = null,
 )
 
 @Composable
@@ -126,6 +132,9 @@ internal fun AppTabHost(
                         continueWatchingDisintegrationRequest = state.continueWatchingDisintegrationRequest,
                         onFolderClick = actions.onFolderClick,
                         onFirstCatalogRendered = actions.onInitialHomeContentRendered,
+                        onSearchClick = actions.onSearchClick,
+                        onNotificationsClick = actions.onCalendarClick,
+                        onContinueWatchingRemove = actions.onContinueWatchingRemove,
                     )
                 }
             }
@@ -142,45 +151,82 @@ internal fun AppTabHost(
             }
 
             AppScreenTab.Library -> {
-                LibraryScreen(
-                    modifier = Modifier.fillMaxSize(),
-                    scrollToTopRequests = requests.libraryScrollToTopRequests,
-                    onPosterClick = actions.onLibraryPosterClick,
-                    onPosterLongClick = actions.onLibraryPosterLongClick,
-                    onSectionViewAllClick = actions.onLibrarySectionViewAllClick,
-                    onCloudFilePlay = actions.onCloudFilePlay,
-                    onConnectCloudClick = actions.onConnectCloudClick,
-                    onCatalogClick = actions.onCatalogClick,
-                    onPreviewClick = actions.onPosterClick,
-                    onPreviewLongClick = actions.onPosterLongClick,
-                    onDownloadsClick = actions.onDownloadsClick,
-                    onCalendarClick = actions.onCalendarClick,
-                    disintegrationRequest = state.libraryDisintegrationRequest,
+                SpTabWithDetail(
+                    stateKey = state.profileId,
+                    requestOpen = false,
+                    reselectRequests = requests.libraryScrollToTopRequests,
+                    page = { listState, openFullLibrary ->
+                        StreamPlusCollectionScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            listState = listState,
+                            onBack = actions.onHomeClick,
+                            onNotificationsClick = actions.onCalendarClick,
+                            onFullLibraryClick = openFullLibrary,
+                            onTitleClick = actions.onPosterClick,
+                        )
+                    },
+                    detail = { closeDetail ->
+                        LibraryScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            scrollToTopRequests = requests.libraryScrollToTopRequests,
+                            onPosterClick = actions.onLibraryPosterClick,
+                            onPosterLongClick = actions.onLibraryPosterLongClick,
+                            onSectionViewAllClick = actions.onLibrarySectionViewAllClick,
+                            onCloudFilePlay = actions.onCloudFilePlay,
+                            onConnectCloudClick = actions.onConnectCloudClick,
+                            onCatalogClick = actions.onCatalogClick,
+                            onPreviewClick = actions.onPosterClick,
+                            onPreviewLongClick = actions.onPosterLongClick,
+                            onDownloadsClick = actions.onDownloadsClick,
+                            onCalendarClick = actions.onCalendarClick,
+                            disintegrationRequest = state.libraryDisintegrationRequest,
+                            onBack = closeDetail,
+                        )
+                    },
                 )
             }
 
             AppScreenTab.Settings -> {
-                SettingsScreen(
-                    modifier = Modifier.fillMaxSize(),
-                    rootActionRequests = requests.settingsRootActionRequests,
-                    requestedPageName = state.requestedSettingsPageName,
-                    onRequestedPageConsumed = actions.onRequestedSettingsPageConsumed,
-                    rootActionsEnabled = state.rootActionsEnabled,
-                    isSelectedTab = selectedTab == AppScreenTab.Settings,
-                    onNavigatePage = actions.onSettingsPageClick,
-                    onSwitchProfile = actions.onSwitchProfile,
-                    onHomescreenClick = actions.onHomescreenSettingsClick,
-                    onMetaScreenClick = actions.onMetaScreenSettingsClick,
-                    onContinueWatchingClick = actions.onContinueWatchingSettingsClick,
-                    onAddonsClick = actions.onAddonsSettingsClick,
-                    onPluginsClick = actions.onPluginsSettingsClick,
-                    onAccountClick = actions.onAccountSettingsClick,
-                    onSupportersContributorsClick = actions.onSupportersContributorsSettingsClick,
-                    onLicensesAttributionsClick = actions.onLicensesAttributionsSettingsClick,
-                    onCheckForUpdatesClick = actions.onCheckForUpdatesClick,
-                    onTestUpdateBannerClick = actions.onTestUpdateBannerClick,
-                    onCollectionsClick = actions.onCollectionsSettingsClick,
-                    onWatchPartyClick = actions.onWatchPartySettingsClick,
+                SpTabWithDetail(
+                    stateKey = state.profileId,
+                    requestOpen = state.requestedSettingsPageName != null,
+                    reselectRequests = requests.settingsRootActionRequests,
+                    page = { listState, openSettings ->
+                        StreamPlusProfileScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            listState = listState,
+                            onSettingsClick = openSettings,
+                            onNotificationsClick = actions.onCalendarClick,
+                            onSwitchProfile = actions.onSwitchProfile,
+                            onDownloadsClick = actions.onDownloadsClick,
+                            onTitleClick = actions.onPosterClick,
+                        )
+                    },
+                    detail = { closeDetail ->
+                        SettingsScreen(
+                            modifier = Modifier.fillMaxSize(),
+                            rootActionRequests = requests.settingsRootActionRequests,
+                            requestedPageName = state.requestedSettingsPageName,
+                            onRequestedPageConsumed = actions.onRequestedSettingsPageConsumed,
+                            rootActionsEnabled = state.rootActionsEnabled,
+                            isSelectedTab = selectedTab == AppScreenTab.Settings,
+                            onNavigatePage = actions.onSettingsPageClick,
+                            onSwitchProfile = actions.onSwitchProfile,
+                            onHomescreenClick = actions.onHomescreenSettingsClick,
+                            onMetaScreenClick = actions.onMetaScreenSettingsClick,
+                            onContinueWatchingClick = actions.onContinueWatchingSettingsClick,
+                            onAddonsClick = actions.onAddonsSettingsClick,
+                            onPluginsClick = actions.onPluginsSettingsClick,
+                            onAccountClick = actions.onAccountSettingsClick,
+                            onSupportersContributorsClick = actions.onSupportersContributorsSettingsClick,
+                            onLicensesAttributionsClick = actions.onLicensesAttributionsSettingsClick,
+                            onCheckForUpdatesClick = actions.onCheckForUpdatesClick,
+                            onTestUpdateBannerClick = actions.onTestUpdateBannerClick,
+                            onCollectionsClick = actions.onCollectionsSettingsClick,
+                            onWatchPartyClick = actions.onWatchPartySettingsClick,
+                            onRootBack = closeDetail,
+                        )
+                    },
                 )
             }
         }

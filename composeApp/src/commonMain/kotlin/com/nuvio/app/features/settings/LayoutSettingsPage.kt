@@ -135,7 +135,7 @@ internal fun LazyListScope.layoutSettingsContent(
                         if (liquidGlassNativeTabBarSupported) SettingsGroupDivider(isTablet = isTablet)
                         SettingsNavigationRow(
                             title = stringResource(Res.string.settings_appearance_nav_bar_style),
-                            description = if (floatingNavigationGlowSupported && effectiveNavBarStyle != NavBarStyle.CLASSIC) {
+                            description = if (floatingNavigationGlowSupported && effectiveNavBarStyle != NavBarStyle.CLASSIC && effectiveNavBarStyle != NavBarStyle.STREAMPLUS) {
                                 stringResource(
                                     Res.string.settings_nav_bar_summary,
                                     stringResource(effectiveNavBarStyle.labelRes),

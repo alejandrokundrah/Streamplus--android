@@ -157,6 +157,7 @@ fun SettingsScreen(
     onTestUpdateBannerClick: (() -> Unit)? = null,
     onCollectionsClick: () -> Unit = {},
     onWatchPartyClick: () -> Unit = {},
+    onRootBack: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -430,6 +431,7 @@ fun SettingsScreen(
                         onTestUpdateBannerClick = onTestUpdateBannerClick,
                         onCollectionsClick = onCollectionsClick,
                         onWatchPartyClick = onWatchPartyClick,
+                        onRootBack = onRootBack,
                     )
                 } else {
                     MobileSettingsScreen(
@@ -482,6 +484,7 @@ fun SettingsScreen(
                         onTestUpdateBannerClick = onTestUpdateBannerClick,
                         onCollectionsClick = onCollectionsClick,
                         onWatchPartyClick = onWatchPartyClick,
+                        onRootBack = onRootBack,
                     )
                 }
             }
@@ -540,6 +543,7 @@ private fun MobileSettingsScreen(
     onTestUpdateBannerClick: (() -> Unit)? = null,
     onCollectionsClick: () -> Unit = {},
     onWatchPartyClick: () -> Unit = {},
+    onRootBack: (() -> Unit)? = null,
 ) {
     val saveableStateHolder = rememberSaveableStateHolder()
     saveableStateHolder.SaveableStateProvider(page.name) {
@@ -616,7 +620,11 @@ private fun MobileSettingsScreen(
                     val previousPage = page.previousPage()
                     NuvioScreenHeader(
                         title = stringResource(page.titleRes),
-                        onBack = previousPage?.let { { onNavigateBack() } },
+                        onBack = if (previousPage != null) {
+                            { onNavigateBack() }
+                        } else {
+                            onRootBack
+                        },
                     )
                 }
             } else {
@@ -897,6 +905,7 @@ private fun TabletSettingsScreen(
     onTestUpdateBannerClick: (() -> Unit)? = null,
     onCollectionsClick: () -> Unit = {},
     onWatchPartyClick: () -> Unit = {},
+    onRootBack: (() -> Unit)? = null,
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.Look.name) }
     val activeCategory = settingsCategoryForName(selectedCategory)
@@ -1034,8 +1043,8 @@ private fun TabletSettingsScreen(
                             } else {
                                 stringResource(page.titleRes)
                             },
-                            showBack = previousPage != null,
-                            onBack = onNavigateBack,
+                            showBack = previousPage != null || onRootBack != null,
+                            onBack = { if (previousPage != null) onNavigateBack() else onRootBack?.invoke() },
                         )
                     }
                 }

@@ -78,7 +78,7 @@ internal fun NavigationBarSettingsSheet(
                 }
             }
             item {
-                AnimatedVisibility(floatingNavigationGlowSupported && selectedStyle != NavBarStyle.CLASSIC) {
+                AnimatedVisibility(floatingNavigationGlowSupported && selectedStyle != NavBarStyle.CLASSIC && selectedStyle != NavBarStyle.STREAMPLUS) {
                     Column {
                         NuvioBottomSheetDivider()
                         SettingsSwitchRow(
