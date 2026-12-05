@@ -27,6 +27,9 @@ actual object AddonStorage {
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
 
+    actual fun hasInstalledAddonUrls(profileId: Int): Boolean =
+        NSUserDefaults.standardUserDefaults.objectForKey("${addonUrlsKey}_$profileId") != null
+
     actual fun loadInstalledAddonUrls(profileId: Int): List<String> =
         NSUserDefaults.standardUserDefaults
             .stringForKey("${addonUrlsKey}_$profileId")
