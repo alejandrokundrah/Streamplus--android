@@ -35,15 +35,19 @@ import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileSwitcherTab
 import com.nuvio.app.features.settings.NavBarStyle
 import com.nuvio.app.features.settings.ThemeSettingsRepository
+import com.nuvio.app.features.streamplus.SpNavItem
+import com.nuvio.app.features.streamplus.StreamPlusNavBar
+import com.nuvio.app.features.streamplus.StreamPlusNavBarHeight
+import com.nuvio.app.features.streamplus.streamPlusNavIcons
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_nav_home
-import nuvio.composeapp.generated.resources.compose_nav_library
 import nuvio.composeapp.generated.resources.compose_nav_profile
-import nuvio.composeapp.generated.resources.compose_nav_search
 import nuvio.composeapp.generated.resources.sidebar_library
 import nuvio.composeapp.generated.resources.sidebar_search
+import nuvio.composeapp.generated.resources.sp_nav_collection
+import nuvio.composeapp.generated.resources.sp_nav_discover
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -68,7 +72,12 @@ internal fun MainTabsDestination(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isTabletLayout = useTabletFloatingTabBar || maxWidth >= 768.dp
-        val tabActions = remember(actions, isTabletLayout) { actions(isTabletLayout) }
+        val tabActions = remember(actions, isTabletLayout, onTabSelected) {
+            actions(isTabletLayout).copy(
+                onSearchClick = { onTabSelected(AppScreenTab.Search) },
+                onHomeClick = { onTabSelected(AppScreenTab.Home) },
+            )
+        }
         val useNativeBottomTabs = if (useNativeNavigation) {
             useNativeTabBar
         } else {
@@ -79,6 +88,13 @@ internal fun MainTabsDestination(
         val navBarHazeState = rememberHazeState()
         val navBarStyleSetting by remember { ThemeSettingsRepository.navBarStyle }.collectAsStateWithLifecycle()
         val navBarGlowEnabled by ThemeSettingsRepository.navBarGlowEnabled.collectAsStateWithLifecycle()
+        val useStreamPlusBar = !isTabletLayout && !useNativeBottomTabs && navBarStyleSetting == NavBarStyle.STREAMPLUS
+        val navLabels = listOf(
+            stringResource(Res.string.compose_nav_home),
+            stringResource(Res.string.sp_nav_discover),
+            stringResource(Res.string.sp_nav_collection),
+            stringResource(Res.string.compose_nav_profile),
+        )
         val floatingNavigationItems = listOf(
             FloatingNavigationItem(
                 selected = selectedTab == AppScreenTab.Home,
@@ -90,13 +106,13 @@ internal fun MainTabsDestination(
                 selected = selectedTab == AppScreenTab.Search,
                 onClick = { onTabSelected(AppScreenTab.Search) },
                 drawable = Res.drawable.sidebar_search,
-                label = stringResource(Res.string.compose_nav_search),
+                label = navLabels[1],
             ),
             FloatingNavigationItem(
                 selected = selectedTab == AppScreenTab.Library,
                 onClick = { onTabSelected(AppScreenTab.Library) },
                 drawable = Res.drawable.sidebar_library,
-                label = stringResource(Res.string.compose_nav_library),
+                label = navLabels[2],
             ),
             FloatingNavigationItem(
                 selected = selectedTab == AppScreenTab.Settings,
@@ -134,13 +150,13 @@ internal fun MainTabsDestination(
                             selected = selectedTab == AppScreenTab.Search,
                             onClick = { onTabSelected(AppScreenTab.Search) },
                             icon = Res.drawable.sidebar_search,
-                            contentDescription = stringResource(Res.string.compose_nav_search),
+                            contentDescription = navLabels[1],
                         )
                         NavItem(
                             selected = selectedTab == AppScreenTab.Library,
                             onClick = { onTabSelected(AppScreenTab.Library) },
                             icon = Res.drawable.sidebar_library,
-                            contentDescription = stringResource(Res.string.compose_nav_library),
+                            contentDescription = navLabels[2],
                         )
                         NavItem(
                             selected = selectedTab == AppScreenTab.Settings,
@@ -159,7 +175,7 @@ internal fun MainTabsDestination(
         ) { innerPadding ->
             Box(modifier = Modifier.fillMaxSize()) {
                 CompositionLocalProvider(
-                    LocalNuvioBottomNavigationOverlayPadding provides if (useNativeBottomTabs) 49.dp else if (!isTabletLayout && navBarStyleSetting != NavBarStyle.CLASSIC) 72.dp else 0.dp,
+                    LocalNuvioBottomNavigationOverlayPadding provides if (useNativeBottomTabs) 49.dp else if (useStreamPlusBar) StreamPlusNavBarHeight else if (!isTabletLayout && navBarStyleSetting != NavBarStyle.CLASSIC) 72.dp else 0.dp,
                     LocalNuvioNavBarScrollState provides navBarScrollState,
                 ) {
                     AppTabHost(
@@ -191,7 +207,22 @@ internal fun MainTabsDestination(
                     )
                 }
 
-                if (!isTabletLayout && !useNativeBottomTabs && navBarStyleSetting != NavBarStyle.CLASSIC) {
+                if (useStreamPlusBar) {
+                    val tabs = listOf(AppScreenTab.Home, AppScreenTab.Search, AppScreenTab.Library, AppScreenTab.Settings)
+                    StreamPlusNavBar(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        items = tabs.mapIndexed { index, tab ->
+                            SpNavItem(
+                                label = navLabels[index],
+                                icon = streamPlusNavIcons[index].first,
+                                selectedIcon = streamPlusNavIcons[index].second,
+                                selected = selectedTab == tab,
+                                onClick = { onTabSelected(tab) },
+                                onLongClick = if (tab == AppScreenTab.Settings) tabActions.onSwitchProfile else null,
+                            )
+                        },
+                    )
+                } else if (!isTabletLayout && !useNativeBottomTabs && navBarStyleSetting != NavBarStyle.CLASSIC) {
                     when (navBarStyleSetting) {
                         NavBarStyle.EXPANDED -> navBarScrollState.expand()
                         NavBarStyle.COMPACT -> navBarScrollState.collapse()

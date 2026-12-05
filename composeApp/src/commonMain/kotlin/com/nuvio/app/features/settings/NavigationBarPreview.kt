@@ -33,6 +33,9 @@ import com.nuvio.app.core.ui.FloatingNavigationItem
 import com.nuvio.app.core.ui.NuvioClassicNavigationBar
 import com.nuvio.app.core.ui.NuvioNavBarScrollState
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.streamplus.SpNavItem
+import com.nuvio.app.features.streamplus.StreamPlusNavBar
+import com.nuvio.app.features.streamplus.streamPlusNavIcons
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import nuvio.composeapp.generated.resources.*
@@ -83,7 +86,20 @@ internal fun NavigationBarPreview(style: NavBarStyle, isTablet: Boolean, glowEna
                     }
                 }
             }
-            if (style == NavBarStyle.CLASSIC && !isTablet) {
+            if (style == NavBarStyle.STREAMPLUS && !isTablet) {
+                StreamPlusNavBar(
+                    items = items.mapIndexed { index, item ->
+                        val icons = streamPlusNavIcons[index]
+                        val label = when (index) {
+                            1 -> stringResource(Res.string.sp_nav_discover)
+                            2 -> stringResource(Res.string.sp_nav_collection)
+                            else -> item.label
+                        }
+                        SpNavItem(label, icons.first, icons.second, item.selected, item.onClick)
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            } else if (style == NavBarStyle.CLASSIC && !isTablet) {
                 NuvioClassicNavigationBar(
                     Modifier.align(Alignment.BottomCenter).background(tokens.colors.background),
                 ) {
