@@ -41,6 +41,10 @@ actual object AddonStorage {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
 
+    // Unavailable storage counts as saved, so nothing is seeded over a list that cannot be read.
+    actual fun hasInstalledAddonUrls(profileId: Int): Boolean =
+        preferences?.contains("${addonUrlsKey}_$profileId") != false
+
     actual fun loadInstalledAddonUrls(profileId: Int): List<String> =
         preferences
             ?.getString("${addonUrlsKey}_$profileId", null)

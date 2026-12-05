@@ -77,7 +77,10 @@ object AddonRepository {
         currentProfileId = effectiveProfileId
         log.d { "initialize() — loading local addons for profile $currentProfileId" }
 
-        val storedUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
+        val hasSavedList = AddonStorage.hasInstalledAddonUrls(currentProfileId)
+        val storedUrls = dedupeManifestUrls(
+            initialAddonUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId), hasSavedList),
+        )
         val enabledByUrl = loadLocalEnabledStates()
         log.d { "initialize() — local addon count: ${storedUrls.size}" }
         if (storedUrls.isEmpty()) return
@@ -91,6 +94,8 @@ object AddonRepository {
                 )
             },
         )
+
+        if (!hasSavedList) persist()
 
         storedUrls.forEach { manifestUrl ->
             val existing = existingByUrl[manifestUrl]
