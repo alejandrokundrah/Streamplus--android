@@ -55,4 +55,7 @@
     <string name="sp_empty_favorites">No favorites yet.</string>
     <string name="sp_empty_watchlist">Nothing waiting to be watched.</string>
     <string name="sp_empty_downloads">No downloads yet.</string>
+    <string name="sp_avatar_upload">Upload photo (JPG, PNG, GIF, HEIC)</string>
+    <string name="sp_avatar_uploading">Uploading…</string>
+    <string name="sp_avatar_upload_failed">Couldn\'t upload that photo. Sign in, check your connection, and try again.</string>
 </resources>

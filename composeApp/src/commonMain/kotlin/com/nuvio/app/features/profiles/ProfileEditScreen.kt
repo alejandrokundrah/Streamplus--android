@@ -90,6 +90,26 @@ fun ProfileEditScreen(
     var selectedBackgroundUrl by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl) }
     var usesPrimaryAddons by rememberSaveable { mutableStateOf(currentProfile?.usesPrimaryAddons ?: false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isUploadingAvatar by remember { mutableStateOf(false) }
+    var avatarUploadError by remember { mutableStateOf<String?>(null) }
+    val uploadFailedText = stringResource(Res.string.sp_avatar_upload_failed)
+    val pickAvatarImage = rememberAvatarImagePicker { picked ->
+        if (picked == null) {
+            avatarUploadError = uploadFailedText
+        } else {
+            isUploadingAvatar = true
+            avatarUploadError = null
+            scope.launch {
+                runCatching { uploadProfileAvatar(picked) }
+                    .onSuccess { url ->
+                        avatarUrl = url
+                        selectedAvatarId = null
+                    }
+                    .onFailure { avatarUploadError = uploadFailedText }
+                isUploadingAvatar = false
+            }
+        }
+    }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
@@ -213,6 +233,24 @@ fun ProfileEditScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Button(
+                        onClick = { pickAvatarImage() },
+                        enabled = !isUploadingAvatar,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (isUploadingAvatar) Res.string.sp_avatar_uploading else Res.string.sp_avatar_upload,
+                            ),
+                        )
+                    }
+                    avatarUploadError?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     NuvioInputField(
                         value = avatarUrl,
                         onValueChange = { value ->

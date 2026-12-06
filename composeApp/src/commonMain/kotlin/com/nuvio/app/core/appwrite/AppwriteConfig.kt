@@ -13,5 +13,6 @@ internal object AppwriteConfig {
     const val USER_DATA_COLLECTION_ID = "user_data"
 
     /** Platform id registered under Settings > Platforms in the Appwrite console. */
+    const val AVATAR_BUCKET_ID = "avatars"
     const val PLATFORM_ID = "com.streamplus.app"
 }

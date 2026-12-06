@@ -11,3 +11,6 @@ Project ID `6acfa95d003844477577`, endpoint `https://fra.cloud.appwrite.io/v1`.
 5. (Later, avatars) Storage → bucket ID `avatars`, file security on, Users: Create.
 
 Data model: one document per `<userId>_<kind>` (`profiles`, later `library`, `watched`, ...), readable/writable only by its owner.
+
+## Avatars bucket (profile pictures)
+Storage → create bucket ID `avatars`, **enable File security**, Users: *Create*, max file size 5 MB, no extension restriction (or jpg, png, gif, webp). Uploaded avatars are public-read so every device can show them.

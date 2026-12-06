@@ -3,6 +3,10 @@ package com.nuvio.app.core.appwrite
 import com.nuvio.app.core.auth.AuthStorage
 import com.nuvio.app.core.network.createApiHttpClient
 import com.nuvio.app.isIos
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
@@ -71,6 +75,48 @@ internal object AppwriteClient {
         }
         if (text.isBlank()) return JsonObject(emptyMap())
         return runCatching { json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+    }
+
+    /** Uploads a public-readable file to [bucketId] and returns its new file id. */
+    suspend fun uploadPublicFile(
+        bucketId: String,
+        ownerUserId: String,
+        bytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+    ): String {
+        val fileId = "unique()"
+        val response: HttpResponse = http.request {
+            method = HttpMethod.Post
+            url("${AppwriteConfig.ENDPOINT}/storage/buckets/$bucketId/files")
+            header("X-Appwrite-Project", AppwriteConfig.PROJECT_ID)
+            header("Origin", originHeader())
+            AuthStorage.loadString(AppwriteSessionKeys.FALLBACK_COOKIES)?.takeIf { it.isNotBlank() }?.let {
+                header("X-Fallback-Cookies", it)
+            }
+            setBody(
+                MultiPartFormDataContent(
+                    formData {
+                        append("fileId", fileId)
+                        append("permissions[]", "read(\"any\")")
+                        append("permissions[]", "update(\"user:$ownerUserId\")")
+                        append("permissions[]", "delete(\"user:$ownerUserId\")")
+                        append(
+                            "file",
+                            bytes,
+                            Headers.build {
+                                append(HttpHeaders.ContentType, mimeType)
+                                append(HttpHeaders.ContentDisposition, "filename=\"$fileName\"")
+                            },
+                        )
+                    },
+                ),
+            )
+        }
+        val text = response.bodyAsText()
+        if (response.status.value !in 200..299) throw parseError(response.status.value, text)
+        return json.parseToJsonElement(text).jsonObject["\$id"]?.jsonPrimitive?.contentOrNull
+            ?: throw AppwriteException(500, "", "Upload returned no file id")
     }
 
     private fun originHeader(): String =
