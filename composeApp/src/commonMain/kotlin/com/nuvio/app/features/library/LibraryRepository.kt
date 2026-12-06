@@ -8,7 +8,7 @@ import com.nuvio.app.features.addons.ADDON_LIBRARY_RESOURCE
 import com.nuvio.app.features.addons.AddonEventDispatcher
 import com.nuvio.app.features.addons.AddonLibraryAction
 import com.nuvio.app.features.library.sync.LibrarySyncAdapter
-import com.nuvio.app.features.library.sync.SupabaseLibrarySyncAdapter
+import com.nuvio.app.features.library.sync.AppwriteLibrarySyncAdapter
 import com.nuvio.app.features.library.sync.consumeCursorPages
 import com.nuvio.app.features.library.sync.libraryDeltaPageSize
 import com.nuvio.app.features.library.sync.librarySnapshotPageSize
@@ -67,7 +67,7 @@ object LibraryRepository {
     private val nuvioSyncMutex = Mutex()
     private val persistenceLock = SynchronizedObject()
     private val lastPersistedRevisionByProfile = mutableMapOf<Int, Long>()
-    internal var syncAdapter: LibrarySyncAdapter = SupabaseLibrarySyncAdapter
+    internal var syncAdapter: LibrarySyncAdapter = AppwriteLibrarySyncAdapter
 
     init {
         ensureTrackingProvidersRegistered()
