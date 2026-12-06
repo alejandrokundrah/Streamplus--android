@@ -78,7 +78,10 @@ internal fun StreamPlusProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { AvatarRepository.refreshAvatars() }
+    LaunchedEffect(profileState.activeProfile?.profileIndex) {
+        AvatarRepository.refreshAvatars()
+        TitleShelfRepository.reload()
+    }
     val libraryState by remember {
         LibraryRepository.ensureLoaded()
         LibraryRepository.uiState
@@ -95,11 +98,20 @@ internal fun StreamPlusProfileScreen(
         DownloadsRepository.ensureLoaded()
         DownloadsRepository.uiState
     }.collectAsStateWithLifecycle()
+    val shelvesState by TitleShelfRepository.state.collectAsStateWithLifecycle()
 
     val profile = profileState.activeProfile
-    val summary = remember(libraryState.items, watchedState.items, progressState.entries, downloadsState.items) {
+    val summary = remember(
+        libraryState.items,
+        shelvesState.profileId,
+        shelvesState.shelves,
+        watchedState.items,
+        progressState.entries,
+        downloadsState.items,
+    ) {
         spProfileSummary(
             saved = libraryState.items,
+            shelves = shelvesState.shelves.takeIf { shelvesState.profileId == ProfileRepository.activeProfileId }.orEmpty(),
             watched = watchedState.items,
             progress = progressState.entries,
             downloads = downloadsState.items,
@@ -185,7 +197,7 @@ internal fun StreamPlusProfileScreen(
                 StatDivider()
                 Stat(summary.seriesWatched, stringResource(Res.string.sp_stat_series), Modifier.weight(1f))
                 StatDivider()
-                Stat(summary.favorites.size, stringResource(Res.string.sp_stat_collection), Modifier.weight(1f))
+                Stat(summary.collectionCount, stringResource(Res.string.sp_stat_collection), Modifier.weight(1f))
                 StatDivider()
                 Stat(summary.downloads.size, stringResource(Res.string.sp_stat_downloads), Modifier.weight(1f))
             }

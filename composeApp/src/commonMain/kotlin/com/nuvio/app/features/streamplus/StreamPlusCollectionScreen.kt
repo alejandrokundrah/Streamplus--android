@@ -91,8 +91,12 @@ internal fun StreamPlusCollectionScreen(
         LibraryRepository.ensureLoaded()
         LibraryRepository.uiState
     }.collectAsStateWithLifecycle()
-    val savedItems = remember(libraryState.items) {
-        libraryState.items.distinctBy(::shelfItemKey).sortedByDescending { it.savedAtEpochMs }
+    val savedItems = remember(libraryState.items, shelves) {
+        // A title can belong to a custom collection without being in the
+        // global watchlist. Keep those titles visible on the default view too.
+        (libraryState.items + shelves.flatMap { it.items })
+            .distinctBy(::shelfItemKey)
+            .sortedByDescending { it.savedAtEpochMs }
     }
 
     var selectedShelfId by rememberSaveable(activeProfileId) { mutableStateOf<String?>(null) }

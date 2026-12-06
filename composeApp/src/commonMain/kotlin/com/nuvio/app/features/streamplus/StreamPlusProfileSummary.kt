@@ -18,6 +18,7 @@ internal data class SpProfileTitle(
 internal data class SpProfileSummary(
     val moviesWatched: Int,
     val seriesWatched: Int,
+    val collectionCount: Int,
     val activity: List<SpProfileTitle>,
     val favorites: List<SpProfileTitle>,
     /** Saved titles with no watch history yet. */
@@ -32,6 +33,7 @@ private fun isSeriesType(type: String): Boolean =
 
 internal fun spProfileSummary(
     saved: List<LibraryItem>,
+    shelves: List<TitleShelf> = emptyList(),
     watched: List<WatchedItem>,
     progress: List<WatchProgressEntry>,
     downloads: List<DownloadItem>,
@@ -76,13 +78,31 @@ internal fun spProfileSummary(
         watched.forEach { add("${it.type}:${it.id}") }
     }
 
+    val completedProgress = progress.filter { it.isEffectivelyCompleted }
+    val watchedMovieKeys = buildSet {
+        watched.filter { it.type.equals("movie", ignoreCase = true) }
+            .forEach { add("movie:${it.id}") }
+        completedProgress.filter { it.parentMetaType.equals("movie", ignoreCase = true) }
+            .forEach { add("movie:${it.parentMetaId}") }
+    }
+    val watchedSeriesKeys = buildSet {
+        watched.filter { isSeriesType(it.type) }
+            .forEach { add("series:${it.id}") }
+        completedProgress.filter { isSeriesType(it.parentMetaType) }
+            .forEach { add("series:${it.parentMetaId}") }
+    }
+    val collectionKeys = (saved + shelves.flatMap { it.items })
+        .map { "${it.type.lowercase()}:${it.id}" }
+        .toSet()
+
     val completedDownloads = downloads
         .filter { it.status == DownloadStatus.Completed }
         .sortedByDescending { it.updatedAtEpochMs }
 
     return SpProfileSummary(
-        moviesWatched = watched.filter { it.type.equals("movie", ignoreCase = true) }.distinctBy { it.id }.size,
-        seriesWatched = watched.filter { isSeriesType(it.type) }.distinctBy { it.id }.size,
+        moviesWatched = watchedMovieKeys.size,
+        seriesWatched = watchedSeriesKeys.size,
+        collectionCount = collectionKeys.size,
         activity = activity,
         favorites = favorites,
         watchlist = favorites.filterNot { it.key in startedKeys },
