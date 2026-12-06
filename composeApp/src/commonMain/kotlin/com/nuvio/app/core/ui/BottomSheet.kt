@@ -1,7 +1,6 @@
 package com.nuvio.app.core.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -27,12 +27,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.nuvio.app.features.streamplus.SpColors
+import com.nuvio.app.features.streamplus.SpOverlayTheme
+import com.nuvio.app.features.streamplus.SpRadius
 
-private val SheetShape = RoundedCornerShape(NuvioTokens.Space.s28)
+/** Stream+ sheets sit flush with the bottom edge and round only their top corners. */
+private val SheetShape = RoundedCornerShape(topStart = SpRadius.Sheet, topEnd = SpRadius.Sheet)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,13 +45,17 @@ fun NuvioModalBottomSheet(
     onDismissRequest: () -> Unit,
     sheetState: SheetState,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.nuvio.colors.surfaceSheet,
-    contentColor: Color = MaterialTheme.nuvio.colors.textPrimary,
+    containerColor: Color = SpColors.SurfaceRaised,
+    contentColor: Color = SpColors.TextPrimary,
     showDragHandle: Boolean = true,
     fullHeight: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (usesNativeNuvioBottomSheet) {
+        val themedContent: @Composable ColumnScope.() -> Unit = {
+            val scope = this
+            SpOverlayTheme { scope.content() }
+        }
         NuvioNativeModalBottomSheet(
             onDismissRequest = onDismissRequest,
             modifier = modifier,
@@ -54,31 +63,26 @@ fun NuvioModalBottomSheet(
             contentColor = contentColor,
             showDragHandle = showDragHandle,
             fullHeight = fullHeight,
-            content = content,
+            content = themedContent,
         )
     } else {
-        val tokens = MaterialTheme.nuvio
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
             sheetState = sheetState,
-            shape = RectangleShape,
-            containerColor = Color.Transparent,
+            shape = SheetShape,
+            containerColor = containerColor,
             contentColor = contentColor,
-            scrimColor = tokens.colors.overlayScrim,
+            scrimColor = SpColors.Scrim,
             dragHandle = null,
         ) {
             CompositionLocalProvider(LocalBottomInsetsConsumed provides true) {
-                Column(
-                    modifier = modifier
-                        .padding(NuvioTokens.Space.s10)
-                        .clip(SheetShape)
-                        .background(containerColor)
-                        .border(tokens.borders.thin, SurfaceEdge, SheetShape),
-                ) {
-                    if (showDragHandle) {
-                        NuvioBottomSheetDragHandle(Modifier.align(Alignment.CenterHorizontally))
+                SpOverlayTheme {
+                    Column(modifier = modifier) {
+                        if (showDragHandle) {
+                            NuvioBottomSheetDragHandle(Modifier.align(Alignment.CenterHorizontally))
+                        }
+                        content()
                     }
-                    content()
                 }
             }
         }
@@ -93,7 +97,7 @@ fun NuvioBottomSheetDivider(
     HorizontalDivider(
         modifier = modifier.padding(horizontal = tokens.spacing.screenHorizontal),
         thickness = tokens.borders.hairline,
-        color = tokens.colors.borderDefault,
+        color = SpColors.SurfaceHigh,
     )
 }
 
@@ -110,28 +114,28 @@ fun NuvioBottomSheetActionRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = NuvioTokens.Space.s8)
-            .heightIn(min = NuvioTokens.Space.s56)
-            .clip(tokens.shapes.compactCard)
-            .background(if (selected) tokens.colors.accent.copy(alpha = tokens.opacity.hover) else Color.Transparent)
+            .padding(horizontal = NuvioTokens.Space.s12)
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(SpRadius.Row))
+            .background(if (selected) SpColors.TextPrimary.copy(alpha = tokens.opacity.pressed) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(NuvioTokens.Space.s8),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s14),
+            .padding(horizontal = NuvioTokens.Space.s8, vertical = NuvioTokens.Space.s8),
+        horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s16),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             Box(
                 modifier = Modifier
-                    .size(NuvioTokens.Space.s36)
-                    .clip(tokens.shapes.compactCard)
-                    .background(tokens.colors.accent.copy(alpha = tokens.opacity.selected)),
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(SpColors.SurfaceHigh),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = tokens.colors.accent,
-                    modifier = Modifier.size(NuvioTokens.Icon.md),
+                    tint = SpColors.TextPrimary,
+                    modifier = Modifier.size(NuvioTokens.Icon.lg),
                 )
             }
         }
@@ -139,8 +143,9 @@ fun NuvioBottomSheetActionRow(
             text = title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (selected) FontWeight.SemiBold else null,
-            color = tokens.colors.textPrimary,
+            fontSize = 17.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = SpColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -163,12 +168,11 @@ suspend fun dismissNuvioBottomSheet(
 
 @Composable
 private fun NuvioBottomSheetDragHandle(modifier: Modifier = Modifier) {
-    val tokens = MaterialTheme.nuvio
     Box(
         modifier = modifier
-            .padding(top = NuvioTokens.Space.s10, bottom = NuvioTokens.Space.s4)
-            .size(width = NuvioTokens.Space.s36, height = NuvioTokens.Space.s4)
-            .clip(tokens.shapes.chip)
-            .background(tokens.colors.borderStrong),
+            .padding(top = 14.dp, bottom = NuvioTokens.Space.s8)
+            .size(width = 44.dp, height = 5.dp)
+            .clip(CircleShape)
+            .background(SpColors.Dashed),
     )
 }

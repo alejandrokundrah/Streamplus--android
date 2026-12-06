@@ -50,12 +50,23 @@ internal object SpColors {
     val Background = Color(0xFF000000)
     val Surface = Color(0xFF121212)
     val SurfaceRaised = Color(0xFF1C1C1C)
+    val SurfaceHigh = Color(0xFF2A2A2A)
     val Placeholder = Color(0xFF292929)
     val TextPrimary = Color(0xFFFFFFFF)
     val TextMuted = Color(0xFF9A9A9A)
     val Dashed = Color(0xFF454545)
     val Divider = Color(0xFF2A2A2A)
     val Scrim = Color(0x99000000)
+    val TextSecondary = Color(0xFFCCCCCC)
+    val Danger = Color(0xFFFF5C5C)
+}
+
+/** Corner radii shared by the Stream+ sheets, dialogs and menus. */
+internal object SpRadius {
+    val Sheet = 36.dp
+    val Dialog = 32.dp
+    val Menu = 24.dp
+    val Row = 20.dp
 }
 
 @Composable
@@ -244,13 +255,20 @@ internal fun SpTheme(content: @Composable () -> Unit) {
     val base = androidx.compose.material3.MaterialTheme.typography
     val typography = base.copy(
         displayLarge = base.displayLarge.copy(fontFamily = family),
+        displayMedium = base.displayMedium.copy(fontFamily = family),
+        displaySmall = base.displaySmall.copy(fontFamily = family),
         headlineLarge = base.headlineLarge.copy(fontFamily = family),
+        headlineMedium = base.headlineMedium.copy(fontFamily = family),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family),
         titleLarge = base.titleLarge.copy(fontFamily = family),
         titleMedium = base.titleMedium.copy(fontFamily = family),
+        titleSmall = base.titleSmall.copy(fontFamily = family),
         bodyLarge = base.bodyLarge.copy(fontFamily = family),
         bodyMedium = base.bodyMedium.copy(fontFamily = family),
         bodySmall = base.bodySmall.copy(fontFamily = family),
         labelLarge = base.labelLarge.copy(fontFamily = family),
+        labelMedium = base.labelMedium.copy(fontFamily = family),
+        labelSmall = base.labelSmall.copy(fontFamily = family),
     )
     val colors = androidx.compose.material3.MaterialTheme.colorScheme.copy(
         background = SpColors.Background,
@@ -280,5 +298,53 @@ internal fun SpTheme(content: @Composable () -> Unit) {
         com.nuvio.app.core.ui.LocalNuvioThemeTokens provides spTokens,
     ) {
         androidx.compose.material3.MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    }
+}
+
+/**
+ * The Stream+ look for everything that floats above a screen: bottom sheets, dialogs and menus.
+ * It applies [SpTheme] and then makes the accent white, rounds the corners the way the Stream+
+ * screens do, and moves the surfaces onto the black / charcoal palette. Wrapping it around the
+ * shared sheet, dialog and menu components restyles every popup in the app at once, whichever
+ * screen opens it.
+ */
+@Composable
+internal fun SpOverlayTheme(content: @Composable () -> Unit) {
+    SpTheme {
+        val tokens = com.nuvio.app.core.ui.LocalNuvioThemeTokens.current
+        val overlayTokens = tokens.copy(
+            colors = tokens.colors.copy(
+                accent = SpColors.TextPrimary,
+                accentStrong = SpColors.TextPrimary,
+                onAccent = SpColors.Background,
+                // Sheets, dialogs and menus all sit on the raised charcoal; cards and inputs inside
+                // them are inset one step darker so they stay visible.
+                surfaceSheet = SpColors.SurfaceRaised,
+                surfaceDialog = SpColors.SurfaceRaised,
+                surfacePopover = SpColors.SurfaceRaised,
+                surfaceCard = SpColors.Surface,
+                textSecondary = SpColors.TextSecondary,
+                danger = SpColors.Danger,
+                borderDefault = SpColors.Divider,
+                borderStrong = SpColors.Dashed,
+                borderFocus = SpColors.TextPrimary,
+                focusRing = SpColors.TextPrimary,
+                borderSelected = SpColors.TextPrimary.copy(alpha = 0.75f),
+                overlayScrim = SpColors.Scrim,
+            ),
+            shapes = tokens.shapes.copy(
+                sheet = androidx.compose.foundation.shape.RoundedCornerShape(
+                    topStart = SpRadius.Sheet,
+                    topEnd = SpRadius.Sheet,
+                ),
+                dialog = androidx.compose.foundation.shape.RoundedCornerShape(SpRadius.Dialog),
+                compactCard = androidx.compose.foundation.shape.RoundedCornerShape(SpRadius.Row),
+                button = androidx.compose.foundation.shape.CircleShape,
+            ),
+        )
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.nuvio.app.core.ui.LocalNuvioThemeTokens provides overlayTokens,
+            content = content,
+        )
     }
 }

@@ -26,8 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +47,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.ui.Menu
+import com.nuvio.app.core.ui.MenuItem
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import com.nuvio.app.features.watchprogress.continueWatchingItemKey
@@ -107,14 +107,14 @@ internal fun SpHomeHeader(
                     modifier = Modifier.padding(start = 6.dp).size(26.dp),
                 )
             }
-            DropdownMenu(
+            Menu(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
-                containerColor = SpColors.SurfaceRaised,
             ) {
                 SpHomeFilter.entries.forEach { option ->
-                    DropdownMenuItem(
-                        text = { SpText(stringResource(option.labelRes), 17.sp, weight = FontWeight.SemiBold) },
+                    MenuItem(
+                        text = stringResource(option.labelRes),
+                        selected = option == filter,
                         onClick = {
                             menuOpen = false
                             onFilterSelected(option)

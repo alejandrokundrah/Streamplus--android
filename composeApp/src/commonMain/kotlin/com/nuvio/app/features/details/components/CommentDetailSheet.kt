@@ -68,7 +68,6 @@ fun CommentDetailSheet(
     NuvioModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier

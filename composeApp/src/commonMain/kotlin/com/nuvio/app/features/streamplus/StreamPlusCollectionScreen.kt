@@ -30,11 +30,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +54,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.ui.DialogButton
+import com.nuvio.app.core.ui.DialogButtonStyle
+import com.nuvio.app.core.ui.DialogButtons
+import com.nuvio.app.core.ui.DialogSurface
+import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioToastController
 import com.nuvio.app.features.home.MetaPreview
@@ -430,49 +431,37 @@ private fun FooterAction(icon: ImageVector, label: String, onClick: (() -> Unit)
 }
 
 @Composable
-private fun DialogButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    TextButton(onClick = onClick, enabled = enabled) {
-        SpText(label, 16.sp, weight = FontWeight.SemiBold, color = if (enabled) SpColors.TextPrimary else SpColors.TextMuted)
-    }
-}
-
-@Composable
 private fun ConfirmDialog(message: String, confirmLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = SpColors.SurfaceRaised,
-        text = { SpText(message, 17.sp, maxLines = 6) },
-        confirmButton = { DialogButton(confirmLabel, onConfirm) },
-        dismissButton = { DialogButton(stringResource(Res.string.sp_cancel), onDismiss) },
-    )
+    DialogSurface(onDismissRequest = onDismiss, message = message) {
+        DialogButtons {
+            DialogButton(text = stringResource(Res.string.sp_cancel), onClick = onDismiss)
+            DialogButton(text = confirmLabel, onClick = onConfirm, style = DialogButtonStyle.Primary)
+        }
+    }
 }
 
 @Composable
 private fun NewShelfDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
+    DialogSurface(
         onDismissRequest = onDismiss,
-        containerColor = SpColors.SurfaceRaised,
-        title = { SpText(stringResource(Res.string.sp_new_collection), 22.sp, weight = FontWeight.Bold) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(40) },
-                singleLine = true,
-                textStyle = spTextStyle(17.sp),
-                placeholder = { SpText(stringResource(Res.string.sp_collection_name), 17.sp, color = SpColors.TextMuted) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = SpColors.TextPrimary,
-                    unfocusedBorderColor = SpColors.Dashed,
-                    cursorColor = SpColors.TextPrimary,
-                ),
+        title = stringResource(Res.string.sp_new_collection),
+    ) {
+        NuvioInputField(
+            value = name,
+            onValueChange = { name = it.take(40) },
+            placeholder = stringResource(Res.string.sp_collection_name),
+        )
+        DialogButtons {
+            DialogButton(text = stringResource(Res.string.sp_cancel), onClick = onDismiss)
+            DialogButton(
+                text = stringResource(Res.string.sp_create),
+                onClick = { onCreate(name) },
+                style = DialogButtonStyle.Primary,
+                enabled = name.isNotBlank(),
             )
-        },
-        confirmButton = {
-            DialogButton(stringResource(Res.string.sp_create), { onCreate(name) }, enabled = name.isNotBlank())
-        },
-        dismissButton = { DialogButton(stringResource(Res.string.sp_cancel), onDismiss) },
-    )
+        }
+    }
 }
 
 /** Lets the user tick saved and watched titles into a shelf. */
@@ -516,41 +505,45 @@ private fun TitlePickerDialog(
     }
     val chosen = shelf.items.mapTo(HashSet(), ::shelfItemKey)
 
-    AlertDialog(
+    DialogSurface(
         onDismissRequest = onDismiss,
-        containerColor = SpColors.SurfaceRaised,
-        title = { SpText(stringResource(Res.string.sp_add_titles), 22.sp, weight = FontWeight.Bold) },
-        text = {
-            if (candidates.isEmpty()) {
-                SpText(stringResource(Res.string.sp_add_titles_empty), 16.sp, color = SpColors.TextMuted, maxLines = 4)
-            } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
-                    items(candidates, key = ::shelfItemKey) { item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onToggle(item) }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AsyncImage(
-                                model = item.poster,
-                                contentDescription = null,
-                                modifier = Modifier.width(40.dp).height(58.dp)
-                                    .clip(RoundedCornerShape(8.dp)).background(SpColors.Placeholder),
-                                contentScale = ContentScale.Crop,
-                            )
-                            SpText(
-                                text = item.name,
-                                size = 16.sp,
-                                maxLines = 2,
-                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                            )
-                            if (shelfItemKey(item) in chosen) {
-                                Icon(Icons.Rounded.Check, stringResource(Res.string.sp_selected), tint = SpColors.TextPrimary)
-                            }
+        title = stringResource(Res.string.sp_add_titles),
+    ) {
+        if (candidates.isEmpty()) {
+            SpText(stringResource(Res.string.sp_add_titles_empty), 16.sp, color = SpColors.TextMuted, maxLines = 4)
+        } else {
+            LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                items(candidates, key = ::shelfItemKey) { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onToggle(item) }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AsyncImage(
+                            model = item.poster,
+                            contentDescription = null,
+                            modifier = Modifier.width(40.dp).height(58.dp)
+                                .clip(RoundedCornerShape(8.dp)).background(SpColors.Placeholder),
+                            contentScale = ContentScale.Crop,
+                        )
+                        SpText(
+                            text = item.name,
+                            size = 16.sp,
+                            maxLines = 2,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                        )
+                        if (shelfItemKey(item) in chosen) {
+                            Icon(Icons.Rounded.Check, stringResource(Res.string.sp_selected), tint = SpColors.TextPrimary)
                         }
                     }
                 }
             }
-        },
-        confirmButton = { DialogButton(stringResource(Res.string.sp_done), onDismiss) },
-    )
+        }
+        DialogButtons {
+            DialogButton(
+                text = stringResource(Res.string.sp_done),
+                onClick = onDismiss,
+                style = DialogButtonStyle.Primary,
+            )
+        }
+    }
 }

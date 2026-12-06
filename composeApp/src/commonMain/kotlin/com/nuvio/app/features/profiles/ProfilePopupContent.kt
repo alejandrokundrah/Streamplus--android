@@ -57,6 +57,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.streamplus.SpColors
+import com.nuvio.app.features.streamplus.SpOverlayTheme
+import com.nuvio.app.features.streamplus.SpRadius
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -81,115 +84,117 @@ internal fun ProfilePopupContent(
     onPinCancelled: () -> Unit,
     onPinVerified: (NuvioProfile) -> Unit,
 ) {
-    val tokens = MaterialTheme.nuvio
-    val shape = RoundedCornerShape(22.dp)
-    val panelAlignment = if (opensBelow) Alignment.TopCenter else Alignment.BottomCenter
-    val dismissPopup by rememberUpdatedState(onDismissRequest)
-    var panelBounds by remember { mutableStateOf(Rect.Zero) }
-    val items: List<NuvioProfile?> = if (profiles.size < MAX_PROFILES) profiles + listOf(null) else profiles
-    BoxWithConstraints(modifier.widthIn(max = 336.dp)) {
-        val availableWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
-        val preferredColumns = if (items.size == 4) 2 else items.size.coerceAtMost(3)
-        val columns = ((availableWidth - 24.dp).value / 80f).toInt().coerceIn(1, preferredColumns.coerceAtLeast(1))
-        val width = (24.dp + 80.dp * columns).coerceAtMost(availableWidth)
-        val panelWidth = if (profiles.any { it.pinEnabled }) 264.dp.coerceAtMost(availableWidth) else width
-        val popupHeight = (maxHeight * 0.65f).coerceAtMost(420.dp).coerceAtMost(availableHeight ?: maxHeight)
-        Box(
-            Modifier.width(panelWidth).height(popupHeight).pointerInput(Unit) {
-                detectTapGestures { position ->
-                    if (!panelBounds.contains(position)) dismissPopup()
-                }
-            },
-            contentAlignment = panelAlignment,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { panelBounds = it.boundsInParent() }
-                    .shadow(12.dp, shape)
-                    .clip(shape)
-                    .then(
-                        if (hazeState != null) {
-                            Modifier.hazeEffect(hazeState) {
-                                blurRadius = 24.dp
-                                backgroundColor = Color(0xFF1C1C1E)
-                                tints = listOf(HazeTint(Color(0xFF1C1C1E).copy(alpha = 0.55f)))
-                                fallbackTint = HazeTint(Color(0xFF1C1C1E).copy(alpha = 0.94f))
-                                noiseFactor = 0f
-                            }
-                        } else {
-                            Modifier.background(tokens.colors.background)
-                        },
-                    )
-                    .border(0.5.dp, tokens.colors.borderDefault, shape)
-                    .padding(12.dp),
+    SpOverlayTheme {
+        val tokens = MaterialTheme.nuvio
+        val shape = RoundedCornerShape(SpRadius.Menu + 4.dp)
+        val panelAlignment = if (opensBelow) Alignment.TopCenter else Alignment.BottomCenter
+        val dismissPopup by rememberUpdatedState(onDismissRequest)
+        var panelBounds by remember { mutableStateOf(Rect.Zero) }
+        val items: List<NuvioProfile?> = if (profiles.size < MAX_PROFILES) profiles + listOf(null) else profiles
+        BoxWithConstraints(modifier.widthIn(max = 336.dp)) {
+            val availableWidth = (maxWidth - 32.dp).coerceAtLeast(0.dp)
+            val preferredColumns = if (items.size == 4) 2 else items.size.coerceAtMost(3)
+            val columns = ((availableWidth - 24.dp).value / 80f).toInt().coerceIn(1, preferredColumns.coerceAtLeast(1))
+            val width = (24.dp + 80.dp * columns).coerceAtMost(availableWidth)
+            val panelWidth = if (profiles.any { it.pinEnabled }) 264.dp.coerceAtMost(availableWidth) else width
+            val popupHeight = (maxHeight * 0.65f).coerceAtMost(420.dp).coerceAtMost(availableHeight ?: maxHeight)
+            Box(
+                Modifier.width(panelWidth).height(popupHeight).pointerInput(Unit) {
+                    detectTapGestures { position ->
+                        if (!panelBounds.contains(position)) dismissPopup()
+                    }
+                },
+                contentAlignment = panelAlignment,
             ) {
-                AnimatedContent(
-                    targetState = pinProfile,
-                    transitionSpec = {
-                        (fadeIn(tween(180, delayMillis = 20, easing = LinearOutSlowInEasing)) togetherWith
-                            fadeOut(tween(120, easing = FastOutSlowInEasing)))
-                            .using(SizeTransform(sizeAnimationSpec = { _, _ ->
-                                tween(220, easing = FastOutSlowInEasing)
-                            }))
-                    },
-                    contentAlignment = panelAlignment,
-                    label = "profile_popup_content",
-                ) { lockedProfile ->
-                    Column(
-                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        if (lockedProfile != null) {
-                            InlinePinEntry(
-                                profileName = lockedProfile.name,
-                                onVerified = { onPinVerified(lockedProfile) },
-                                onCancel = onPinCancelled,
-                                verifyPin = { ProfileRepository.verifyPin(lockedProfile.profileIndex, it) },
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                items.chunked(columns).forEach { row ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        row.forEach { profile ->
-                                            val isActive = profile != null && profile.profileIndex == activeProfileIndex
-                                            val isHovered = profile != null && !isActive && profile.profileIndex == hoveredProfileIndex
-                                            ProfilePopupItem(
-                                                name = profile?.name?.ifBlank { stringResource(Res.string.profile_label_number, profile.profileIndex) }
-                                                    ?: stringResource(Res.string.compose_profile_add_profile),
-                                                isActive = isActive,
-                                                isHovered = isHovered,
-                                                modifier = Modifier.weight(1f).onGloballyPositioned { coordinates ->
-                                                    if (profile != null) onBoundsChanged(profile.profileIndex, coordinates.boundsOnScreen())
-                                                },
-                                                onClick = { if (profile != null) onProfileSelected(profile) else onAddProfileRequested() },
-                                            ) {
-                                                if (profile == null) {
-                                                    Box(Modifier.size(40.dp).clip(tokens.shapes.avatar).background(tokens.colors.surfaceCard), contentAlignment = Alignment.Center) {
-                                                        Icon(Icons.Rounded.Add, null, tint = tokens.colors.textMuted, modifier = Modifier.size(22.dp))
-                                                    }
-                                                } else {
-                                                    Box(Modifier.size(40.dp)) {
-                                                        ActiveProfileMiniAvatar(profile, avatars, isActive || isHovered, size = 40)
-                                                        if (isActive || profile.pinEnabled) {
-                                                            Box(
-                                                                Modifier.align(Alignment.BottomEnd).size(16.dp).clip(tokens.shapes.avatar)
-                                                                    .background(if (isActive) tokens.colors.accent else tokens.colors.surfacePopover),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                Icon(
-                                                                    if (isActive) Icons.Rounded.Check else Icons.Rounded.Lock,
-                                                                    null,
-                                                                    tint = if (isActive) tokens.colors.onAccent else tokens.colors.textMuted,
-                                                                    modifier = Modifier.size(11.dp),
-                                                                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { panelBounds = it.boundsInParent() }
+                        .shadow(12.dp, shape)
+                        .clip(shape)
+                        .then(
+                            if (hazeState != null) {
+                                Modifier.hazeEffect(hazeState) {
+                                    blurRadius = 24.dp
+                                    backgroundColor = SpColors.SurfaceRaised
+                                    tints = listOf(HazeTint(SpColors.SurfaceRaised.copy(alpha = 0.55f)))
+                                    fallbackTint = HazeTint(SpColors.SurfaceRaised.copy(alpha = 0.94f))
+                                    noiseFactor = 0f
+                                }
+                            } else {
+                                Modifier.background(SpColors.SurfaceRaised)
+                            },
+                        )
+                        .border(0.5.dp, SpColors.Divider, shape)
+                        .padding(12.dp),
+                ) {
+                    AnimatedContent(
+                        targetState = pinProfile,
+                        transitionSpec = {
+                            (fadeIn(tween(180, delayMillis = 20, easing = LinearOutSlowInEasing)) togetherWith
+                                fadeOut(tween(120, easing = FastOutSlowInEasing)))
+                                .using(SizeTransform(sizeAnimationSpec = { _, _ ->
+                                    tween(220, easing = FastOutSlowInEasing)
+                                }))
+                        },
+                        contentAlignment = panelAlignment,
+                        label = "profile_popup_content",
+                    ) { lockedProfile ->
+                        Column(
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (lockedProfile != null) {
+                                InlinePinEntry(
+                                    profileName = lockedProfile.name,
+                                    onVerified = { onPinVerified(lockedProfile) },
+                                    onCancel = onPinCancelled,
+                                    verifyPin = { ProfileRepository.verifyPin(lockedProfile.profileIndex, it) },
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    items.chunked(columns).forEach { row ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            row.forEach { profile ->
+                                                val isActive = profile != null && profile.profileIndex == activeProfileIndex
+                                                val isHovered = profile != null && !isActive && profile.profileIndex == hoveredProfileIndex
+                                                ProfilePopupItem(
+                                                    name = profile?.name?.ifBlank { stringResource(Res.string.profile_label_number, profile.profileIndex) }
+                                                        ?: stringResource(Res.string.compose_profile_add_profile),
+                                                    isActive = isActive,
+                                                    isHovered = isHovered,
+                                                    modifier = Modifier.weight(1f).onGloballyPositioned { coordinates ->
+                                                        if (profile != null) onBoundsChanged(profile.profileIndex, coordinates.boundsOnScreen())
+                                                    },
+                                                    onClick = { if (profile != null) onProfileSelected(profile) else onAddProfileRequested() },
+                                                ) {
+                                                    if (profile == null) {
+                                                        Box(Modifier.size(40.dp).clip(tokens.shapes.avatar).background(tokens.colors.surfaceCard), contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Rounded.Add, null, tint = tokens.colors.textMuted, modifier = Modifier.size(22.dp))
+                                                        }
+                                                    } else {
+                                                        Box(Modifier.size(40.dp)) {
+                                                            ActiveProfileMiniAvatar(profile, avatars, isActive || isHovered, size = 40)
+                                                            if (isActive || profile.pinEnabled) {
+                                                                Box(
+                                                                    Modifier.align(Alignment.BottomEnd).size(16.dp).clip(tokens.shapes.avatar)
+                                                                        .background(if (isActive) tokens.colors.accent else tokens.colors.surfacePopover),
+                                                                    contentAlignment = Alignment.Center,
+                                                                ) {
+                                                                    Icon(
+                                                                        if (isActive) Icons.Rounded.Check else Icons.Rounded.Lock,
+                                                                        null,
+                                                                        tint = if (isActive) tokens.colors.onAccent else tokens.colors.textMuted,
+                                                                        modifier = Modifier.size(11.dp),
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
+                                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                         }
-                                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }
