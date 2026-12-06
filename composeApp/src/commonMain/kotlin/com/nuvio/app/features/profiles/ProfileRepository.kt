@@ -1,13 +1,12 @@
 package com.nuvio.app.features.profiles
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.appwrite.AppwriteUserData
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.isAnonymous
-import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.sync.ProfileSettingsSync
-import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
@@ -37,8 +36,6 @@ import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +56,18 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 
+private const val PROFILES_KIND = "profiles"
+
+@Serializable
+private data class StoredPin(val salt: String, val digest: String)
+
+/** What is synced for the account: every profile plus the salted PIN hashes. */
+@Serializable
+private data class RemoteProfilesDoc(
+    val profiles: List<ProfilePushPayload> = emptyList(),
+    val pins: Map<String, StoredPin> = emptyMap(),
+)
+
 @Serializable
 private data class StoredProfilePayload(
     val userId: String,
@@ -71,6 +80,8 @@ private data class StoredProfilePayload(
 object ProfileRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Logger.withTag("ProfileRepository")
+    private var remotePins: Map<Int, StoredPin> = emptyMap()
+    private var loadedRemoteDoc: RemoteProfilesDoc? = null
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun localizedString(resource: StringResource): String = runBlocking { getString(resource) }
 
@@ -131,18 +142,7 @@ object ProfileRepository {
             return
         }
         try {
-            val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profiles")
-            val profiles = result.decodeList<NuvioProfile>()
-            _state.value = _state.value.copy(
-                profiles = profiles.sortedBy { it.profileIndex },
-                isLoaded = true,
-                activeProfile = profiles.find { it.profileIndex == activeProfileIndex }
-                    ?: profiles.firstOrNull(),
-            )
-            if (_state.value.activeProfile != null) {
-                activeProfileIndex = _state.value.activeProfile!!.profileIndex
-            }
-            persist()
+            applyRemoteDoc(loadRemoteDoc())
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile pull")) return
             log.e(e) { "Failed to pull profiles" }
@@ -150,6 +150,63 @@ object ProfileRepository {
                 _state.value = _state.value.copy(isLoaded = true)
             }
         }
+    }
+
+    /** Reads the account's profiles, creating the first profile for a brand new account. */
+    private suspend fun loadRemoteDoc(): RemoteProfilesDoc {
+        AppwriteUserData.read(PROFILES_KIND)?.let { entry ->
+            runCatching { json.decodeFromString<RemoteProfilesDoc>(entry.payload) }.getOrNull()
+                ?.takeIf { it.profiles.isNotEmpty() }
+                ?.let { return it }
+        }
+        val email = (AuthRepository.state.value as? AuthState.Authenticated)?.email
+        val seeded = RemoteProfilesDoc(
+            profiles = listOf(
+                ProfilePushPayload(
+                    profileIndex = 1,
+                    name = email?.substringBefore('@')?.take(20)?.takeIf { it.isNotBlank() } ?: "Profile 1",
+                    avatarColorHex = PROFILE_COLORS.first(),
+                ),
+            ),
+        )
+        AppwriteUserData.write(PROFILES_KIND, json.encodeToString(seeded))
+        return seeded
+    }
+
+    private fun applyRemoteDoc(doc: RemoteProfilesDoc) {
+        val userId = (AuthRepository.state.value as? AuthState.Authenticated)?.userId.orEmpty()
+        remotePins = doc.pins.mapNotNull { (key, pin) -> key.toIntOrNull()?.let { it to pin } }.toMap()
+        val profiles = doc.profiles.map { p ->
+            NuvioProfile(
+                id = "${userId}_${p.profileIndex}",
+                userId = userId,
+                profileIndex = p.profileIndex,
+                name = p.name,
+                avatarColorHex = p.avatarColorHex,
+                avatarId = p.avatarId,
+                avatarUrl = p.avatarUrl,
+                profileBackgroundId = p.profileBackgroundId,
+                profileBackgroundUrl = p.profileBackgroundUrl,
+                usesPrimaryAddons = p.usesPrimaryAddons,
+                usesPrimaryPlugins = p.usesPrimaryPlugins,
+                pinEnabled = remotePins.containsKey(p.profileIndex),
+                updatedAt = remotePins[p.profileIndex]?.digest?.take(12).orEmpty(),
+            )
+        }.sortedBy { it.profileIndex }
+        _state.value = _state.value.copy(
+            profiles = profiles,
+            isLoaded = true,
+            activeProfile = profiles.find { it.profileIndex == activeProfileIndex } ?: profiles.firstOrNull(),
+        )
+        _state.value.activeProfile?.let { activeProfileIndex = it.profileIndex }
+        syncPinCache(profiles)
+        persist()
+        loadedRemoteDoc = doc
+    }
+
+    private suspend fun writeRemoteDoc(doc: RemoteProfilesDoc) {
+        AppwriteUserData.write(PROFILES_KIND, json.encodeToString(doc))
+        applyRemoteDoc(doc)
     }
 
     suspend fun preload(profileIndex: Int) {
@@ -213,13 +270,14 @@ object ProfileRepository {
             return
         }
         try {
-            val params = buildJsonObject {
-                put("p_client_max_profiles", MAX_PROFILES)
-                put("p_profiles", json.encodeToJsonElement(profiles))
-                putSyncOriginClientId()
-            }
-            SupabaseProvider.client.postgrest.rpc("sync_push_profiles", params)
-            pullProfiles()
+            val keep = profiles.map { it.profileIndex }.toSet()
+            val base = loadedRemoteDoc ?: loadRemoteDoc()
+            writeRemoteDoc(
+                RemoteProfilesDoc(
+                    profiles = profiles,
+                    pins = base.pins.filterKeys { (it.toIntOrNull() ?: -1) in keep },
+                ),
+            )
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return
             log.e(e) { "Failed to push profiles" }
@@ -317,14 +375,16 @@ object ProfileRepository {
             return
         }
         try {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                putSyncOriginClientId()
-            }
-            SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
+            val base = loadedRemoteDoc ?: loadRemoteDoc()
+            writeRemoteDoc(
+                RemoteProfilesDoc(
+                    profiles = base.profiles.filter { it.profileIndex != profileIndex },
+                    pins = base.pins - profileIndex.toString(),
+                ),
+            )
+            ProfilePinCacheStorage.removePayload(profileIndex)
             ServerRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
-            pullProfiles()
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
             log.e(e) { "Failed to delete profile $profileIndex" }
@@ -335,38 +395,38 @@ object ProfileRepository {
         if (AuthRepository.state.value !is AuthState.Authenticated) {
             return verifyPinLocally(profileIndex, pin)
         }
-
-        return runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                put("p_pin", pin)
+        val record = remotePins[profileIndex]
+            ?: return if (_state.value.profiles.find { it.profileIndex == profileIndex }?.pinEnabled == true) {
+                verifyPinLocally(profileIndex, pin)
+            } else {
+                PinVerifyResult(unlocked = true)
             }
-            val result = SupabaseProvider.client.postgrest.rpc("verify_profile_pin", params)
-            result.decodeSingle<PinVerifyResult>().also { verifyResult ->
-                if (verifyResult.unlocked) {
-                    pullProfiles()
-                    rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
-                }
-            }
-        }.getOrElse { e ->
-            log.e(e) { "Failed to verify pin" }
-            verifyPinLocally(profileIndex, pin)
+        return if (hashProfilePin(profileIndex, record.salt, pin) == record.digest) {
+            rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
+            PinVerifyResult(unlocked = true)
+        } else {
+            PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
         }
     }
 
     suspend fun setPin(profileIndex: Int, pin: String, currentPin: String? = null): PinVerifyResult {
-        if (AuthRepository.state.value !is AuthState.Authenticated) {
+        if (AuthRepository.state.value !is AuthState.Authenticated || AuthRepository.state.value.isAnonymous) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_requires_internet))
         }
-
         return runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                put("p_pin", pin)
-                currentPin?.let { put("p_current_pin", it) }
+            val base = loadedRemoteDoc ?: loadRemoteDoc()
+            val existing = base.pins[profileIndex.toString()]
+            if (existing != null) {
+                val ok = currentPin != null &&
+                    hashProfilePin(profileIndex, existing.salt, currentPin) == existing.digest
+                if (!ok) return@runCatching PinVerifyResult(unlocked = false, message = getString(Res.string.pin_incorrect))
             }
-            SupabaseProvider.client.postgrest.rpc("set_profile_pin", params)
-            pullProfiles()
+            val salt = generateProfilePinSalt()
+            writeRemoteDoc(
+                base.copy(
+                    pins = base.pins + (profileIndex.toString() to StoredPin(salt, hashProfilePin(profileIndex, salt, pin))),
+                ),
+            )
             rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
             PinVerifyResult(unlocked = true)
         }.onFailure { e ->
@@ -377,17 +437,18 @@ object ProfileRepository {
     }
 
     suspend fun clearPin(profileIndex: Int, currentPin: String? = null): PinVerifyResult {
-        if (AuthRepository.state.value !is AuthState.Authenticated) {
+        if (AuthRepository.state.value !is AuthState.Authenticated || AuthRepository.state.value.isAnonymous) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_requires_internet))
         }
-
         return runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                currentPin?.let { put("p_current_pin", it) }
+            val base = loadedRemoteDoc ?: loadRemoteDoc()
+            val existing = base.pins[profileIndex.toString()]
+            if (existing != null) {
+                val ok = currentPin != null &&
+                    hashProfilePin(profileIndex, existing.salt, currentPin) == existing.digest
+                if (!ok) return@runCatching PinVerifyResult(unlocked = false, message = getString(Res.string.pin_incorrect))
             }
-            SupabaseProvider.client.postgrest.rpc("clear_profile_pin", params)
-            pullProfiles()
+            writeRemoteDoc(base.copy(pins = base.pins - profileIndex.toString()))
             ProfilePinCacheStorage.removePayload(profileIndex)
             PinVerifyResult(unlocked = true)
         }.onFailure { e ->
@@ -397,29 +458,8 @@ object ProfileRepository {
         }
     }
 
-    suspend fun clearPinWithPassword(profileIndex: Int, accountPassword: String) {
-        runCatching {
-            val params = buildJsonObject {
-                put("p_account_password", accountPassword)
-                put("p_profile_id", profileIndex)
-            }
-            SupabaseProvider.client.postgrest.rpc("clear_profile_pin_with_account_password", params)
-            pullProfiles()
-            ProfilePinCacheStorage.removePayload(profileIndex)
-        }.onFailure { e ->
-            log.e(e) { "Failed to clear pin with password" }
-        }
-    }
-
-    suspend fun pullProfileLocks(): List<ProfileLockState> {
-        return runCatching {
-            val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_locks")
-            result.decodeList<ProfileLockState>()
-        }.getOrElse { e ->
-            log.e(e) { "Failed to pull profile locks" }
-            emptyList()
-        }
-    }
+    fun pullProfileLocks(): List<ProfileLockState> =
+        remotePins.keys.map { ProfileLockState(profileIndex = it, pinEnabled = true) }
 
     private fun applyPayloadsLocally(payloads: List<ProfilePushPayload>) {
         val authState = AuthRepository.state.value as? AuthState.Authenticated ?: return
