@@ -50,6 +50,18 @@ class WatchProgressRulesTest {
     }
 
     @Test
+    fun `progress fraction keeps resume position when remote percentage is stale`() {
+        val movie = entry(
+            videoId = "movie-1",
+            lastPositionMs = 300_000L,
+            durationMs = 1_000_000L,
+            progressPercent = 0f,
+        )
+
+        assertEquals(0.3f, movie.progressFraction)
+    }
+
+    @Test
     fun `short error clips never store progress or count as completed`() {
         for (durationMs in listOf(8_000L, 30_000L, 120_999L)) {
             for (positionMs in listOf(1_000L, durationMs * 9 / 10, durationMs)) {

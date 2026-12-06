@@ -84,14 +84,19 @@ data class WatchProgressEntry(
 
     val progressFraction: Float
         get() {
-            normalizedProgressPercent?.let { explicitPercent ->
-                return (explicitPercent / 100f).coerceIn(0f, 1f)
-            }
-            return if (durationMs > 0L) {
+            val positionFraction = if (durationMs > 0L) {
                 (lastPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
             } else {
                 0f
             }
+            val explicitFraction = normalizedProgressPercent
+                ?.let { explicitPercent -> (explicitPercent / 100f).coerceIn(0f, 1f) }
+                ?: 0f
+
+            // Some remote providers return a stale 0% alongside a valid resume
+            // position. Keep the poster indicator useful by preserving the
+            // strongest progress signal available to us.
+            return maxOf(positionFraction, explicitFraction)
         }
 
     val isEpisode: Boolean

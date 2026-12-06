@@ -85,6 +85,7 @@ object AddonRepository {
             initialAddonUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId), hasSavedList),
         )
         val enabledByUrl = loadLocalEnabledStates()
+        val cachedPayloads = AddonStorage.loadAddonManifestPayloads(currentProfileId)
         log.d { "initialize() — local addon count: ${storedUrls.size}" }
         if (storedUrls.isEmpty()) return
 
@@ -94,7 +95,7 @@ object AddonRepository {
                 existingByUrl[manifestUrl].toPendingAddon(
                     manifestUrl = manifestUrl,
                     enabled = enabledByUrl[manifestUrl],
-                )
+                ).withCachedManifest(cachedPayloads[manifestUrl])
             },
         )
 
@@ -103,7 +104,7 @@ object AddonRepository {
         storedUrls.forEach { manifestUrl ->
             val existing = existingByUrl[manifestUrl]
             val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == manifestUrl }
-            if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
+            if (addon?.enabled == true && addon.manifest == null && (existing == null || !addon.isRefreshing)) {
                 refreshAddon(manifestUrl)
             }
         }
@@ -167,14 +168,14 @@ object AddonRepository {
                         manifestUrl = url,
                         userSetName = row?.name?.takeIf { it.isNotBlank() },
                         enabled = row?.enabled,
-                    )
+                    ).withCachedManifest(AddonStorage.loadAddonManifestPayloads(currentProfileId)[url])
                 },
             )
             persist()
             urls.forEach { url ->
                 val existing = existingByUrl[url]
                 val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == url }
-                if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
+                if (addon?.enabled == true && addon.manifest == null && (existing == null || !addon.isRefreshing)) {
                     refreshAddon(url)
                 }
             }
@@ -346,11 +347,13 @@ object AddonRepository {
             val context = currentCoroutineContext()
             val job = context.job
             markRefreshing(manifestUrl, job)
+            var fetchedPayload: String? = null
             val result = runCatching {
                 val payload = fetchAddonResponseText(
                     url = manifestUrl,
                     forceRefresh = forceRefresh,
                 )
+                fetchedPayload = payload
                 AddonManifestParser.parse(
                     manifestUrl = manifestUrl,
                     payload = payload,
@@ -367,6 +370,13 @@ object AddonRepository {
                         } else {
                             result.fold(
                                 onSuccess = { manifest ->
+                                    fetchedPayload?.let { payload ->
+                                        val cachedPayloads = AddonStorage
+                                            .loadAddonManifestPayloads(currentProfileId)
+                                            .toMutableMap()
+                                        cachedPayloads[manifestUrl] = payload
+                                        AddonStorage.saveAddonManifestPayloads(currentProfileId, cachedPayloads)
+                                    }
                                     addon.copy(
                                         manifest = manifest,
                                         isRefreshing = false,
@@ -376,7 +386,11 @@ object AddonRepository {
                                 onFailure = { error ->
                                     addon.copy(
                                         isRefreshing = false,
-                                        errorMessage = error.message ?: getString(Res.string.addon_load_manifest_failed),
+                                        errorMessage = if (addon.manifest != null) {
+                                            null
+                                        } else {
+                                            error.message ?: getString(Res.string.addon_load_manifest_failed)
+                                        },
                                     )
                                 },
                             )
@@ -544,6 +558,12 @@ private fun ManagedAddon?.toPendingAddon(
             enabled = enabled ?: this.enabled,
         )
     }
+
+private fun ManagedAddon.withCachedManifest(payload: String?): ManagedAddon {
+    if (manifest != null || payload.isNullOrBlank()) return this
+    val cached = runCatching { AddonManifestParser.parse(manifestUrl, payload) }.getOrNull() ?: return this
+    return copy(manifest = cached, isRefreshing = false, errorMessage = null)
+}
 
 private fun dedupeManifestUrls(urls: List<String>): List<String> =
     urls.map(::ensureManifestSuffix).distinct()

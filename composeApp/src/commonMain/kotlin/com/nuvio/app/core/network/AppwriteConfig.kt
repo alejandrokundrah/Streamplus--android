@@ -18,6 +18,7 @@ object AppwriteConfig {
     const val TABLE_HOME_CATALOG_SETTINGS = "home_catalog_settings"
     const val TABLE_CALENDAR_SERIES = "calendar_series"
     const val TABLE_DEVICES = "devices"
+    const val BUCKET_PROFILE_AVATARS = "6b1581e8001bef51d46d"
 
     val ALL_USER_TABLES = listOf(
         TABLE_PROFILES,

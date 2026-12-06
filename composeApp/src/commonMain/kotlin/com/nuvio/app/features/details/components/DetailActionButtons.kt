@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -257,6 +258,7 @@ fun DetailActions(
     onWatchedClick: () -> Unit,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
+    onDownloadClick: (() -> Unit)? = null,
 ) {
     val shuffleAction = onShuffleClick?.let { onClick ->
         DetailSecondaryAction(
@@ -266,12 +268,20 @@ fun DetailActions(
             onClick = onClick,
         )
     }
+    val downloadAction = onDownloadClick?.let { onClick ->
+        DetailSecondaryAction(
+            label = stringResource(Res.string.streams_download_file),
+            icon = Icons.Default.Download,
+            onClick = onClick,
+        )
+    }
     DetailActionButtons(
         playLabel = if (playEnabled) playLabel else stringResource(Res.string.playback_unavailable),
         playEnabled = playEnabled,
-        pinnedAction = shuffleAction?.takeIf { shuffleEnabled },
+        pinnedAction = if (shuffleEnabled) shuffleAction else downloadAction,
         secondaryActions = buildList {
-            if (!shuffleEnabled) shuffleAction?.let(::add)
+            if (shuffleEnabled) downloadAction?.let(::add)
+            else shuffleAction?.let(::add)
             add(
                 DetailSecondaryAction(
                     label = stringResource(if (isWatched) Res.string.hero_mark_unwatched else Res.string.hero_mark_watched),

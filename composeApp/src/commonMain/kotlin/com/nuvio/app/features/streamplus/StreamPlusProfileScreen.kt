@@ -225,13 +225,36 @@ internal fun StreamPlusProfileScreen(
         }
         if (titles.isEmpty()) {
             item(key = "sp_profile_empty") {
-                SpText(
-                    text = stringResource(selectedTab.emptyLabel),
-                    size = 17.sp,
-                    color = SpColors.TextMuted,
-                    maxLines = 3,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 28.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    SpText(
+                        text = stringResource(selectedTab.emptyLabel),
+                        size = 17.sp,
+                        color = SpColors.TextMuted,
+                        maxLines = 3,
+                    )
+                    if (selectedTab == ProfileListTab.Downloads) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(SpColors.TextPrimary)
+                                .clickable(onClick = onDownloadsClick)
+                                .padding(horizontal = 22.dp, vertical = 12.dp),
+                        ) {
+                            SpText(
+                                text = stringResource(Res.string.downloads_show_downloads),
+                                size = 16.sp,
+                                weight = FontWeight.SemiBold,
+                                color = SpColors.Background,
+                            )
+                        }
+                    }
+                }
             }
         } else {
             items(titles.chunked(2), key = { row -> "sp_row_${selectedTab.name}_${row.first().key}" }) { row ->

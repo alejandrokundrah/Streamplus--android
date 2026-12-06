@@ -26,6 +26,7 @@ import platform.Foundation.NSUserDefaults
 actual object AddonStorage {
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
+    private const val addonManifestPayloadsKey = "installed_manifest_payloads"
 
     actual fun hasInstalledAddonUrls(profileId: Int): Boolean =
         NSUserDefaults.standardUserDefaults.objectForKey("${addonUrlsKey}_$profileId") != null
@@ -61,6 +62,22 @@ actual object AddonStorage {
         NSUserDefaults.standardUserDefaults.setObject(
             payload,
             forKey = "${addonEnabledStatesKey}_$profileId",
+        )
+    }
+
+    actual fun loadAddonManifestPayloads(profileId: Int): Map<String, String> =
+        runCatching {
+            kotlinx.serialization.json.Json.decodeFromString<Map<String, String>>(
+                NSUserDefaults.standardUserDefaults
+                    .stringForKey("${addonManifestPayloadsKey}_$profileId")
+                    .orEmpty(),
+            )
+        }.getOrDefault(emptyMap())
+
+    actual fun saveAddonManifestPayloads(profileId: Int, payloads: Map<String, String>) {
+        NSUserDefaults.standardUserDefaults.setObject(
+            kotlinx.serialization.json.Json.encodeToString(payloads),
+            forKey = "${addonManifestPayloadsKey}_$profileId",
         )
     }
 }

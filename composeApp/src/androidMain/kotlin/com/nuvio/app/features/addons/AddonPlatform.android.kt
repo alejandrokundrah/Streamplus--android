@@ -34,6 +34,7 @@ actual object AddonStorage {
     private const val preferencesName = "nuvio_addons"
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
+    private const val addonManifestPayloadsKey = "installed_manifest_payloads"
 
     private var preferences: SharedPreferences? = null
 
@@ -77,6 +78,20 @@ actual object AddonStorage {
             ?.edit()
             ?.putString("${addonEnabledStatesKey}_$profileId", payload)
             ?.apply()
+    }
+
+    actual fun loadAddonManifestPayloads(profileId: Int): Map<String, String> =
+        runCatching {
+            kotlinx.serialization.json.Json.decodeFromString<Map<String, String>>(
+                preferences?.getString("${addonManifestPayloadsKey}_$profileId", "{}").orEmpty(),
+            )
+        }.getOrDefault(emptyMap())
+
+    actual fun saveAddonManifestPayloads(profileId: Int, payloads: Map<String, String>) {
+        preferences?.edit()?.putString(
+            "${addonManifestPayloadsKey}_$profileId",
+            kotlinx.serialization.json.Json.encodeToString(payloads),
+        )?.apply()
     }
 }
 

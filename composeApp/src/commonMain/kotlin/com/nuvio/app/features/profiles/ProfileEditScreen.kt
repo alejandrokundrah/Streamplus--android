@@ -58,6 +58,8 @@ import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioStatusModal
+import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.core.network.AppwriteClient
 import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.features.membership.CosmeticEntitlement
 import com.nuvio.app.features.membership.MemberAccessRepository
@@ -90,6 +92,7 @@ fun ProfileEditScreen(
     var selectedBackgroundUrl by rememberSaveable { mutableStateOf(currentProfile?.profileBackgroundUrl) }
     var usesPrimaryAddons by rememberSaveable { mutableStateOf(currentProfile?.usesPrimaryAddons ?: false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isUploadingAvatar by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showPinSetup by remember { mutableStateOf(false) }
     var showPinClear by remember { mutableStateOf(false) }
@@ -124,6 +127,24 @@ fun ProfileEditScreen(
     }
 
     val saveEnabled = name.isNotBlank() && !avatarUrlIsInvalid && !isSaving
+    val launchAvatarPicker = rememberProfileAvatarPicker { result ->
+        result.onSuccess { image ->
+            scope.launch {
+                isUploadingAvatar = true
+                runCatching {
+                    AppwriteClient.uploadProfileAvatar(image.fileName, image.contentType, image.bytes)
+                }.onSuccess { url ->
+                    avatarUrl = url
+                    selectedAvatarId = null
+                }.onFailure { error ->
+                    NuvioToastController.show(error.message ?: "Avatar upload failed")
+                }
+                isUploadingAvatar = false
+            }
+        }.onFailure { error ->
+            NuvioToastController.show(error.message ?: "Could not choose image")
+        }
+    }
     val saveProfile: () -> Unit = {
         isSaving = true
         scope.launch {
@@ -212,6 +233,10 @@ fun ProfileEditScreen(
                         text = stringResource(Res.string.profile_custom_avatar_url_description),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    NuvioPrimaryButton(
+                        text = if (isUploadingAvatar) "Uploading…" else "Upload image",
+                        onClick = launchAvatarPicker,
                     )
                     NuvioInputField(
                         value = avatarUrl,

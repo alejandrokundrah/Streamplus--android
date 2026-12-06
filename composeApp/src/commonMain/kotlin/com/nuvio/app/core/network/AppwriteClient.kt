@@ -10,6 +10,9 @@ import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.request.forms.formData
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.http.Headers
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -113,6 +116,35 @@ object AppwriteClient {
 
     private fun tablesBaseUrl(tableId: String): String =
         "${baseUrl()}/tablesdb/${AppwriteConfig.DATABASE_ID}/tables/$tableId/rows"
+
+    suspend fun uploadProfileAvatar(
+        fileName: String,
+        contentType: String,
+        bytes: ByteArray,
+    ): String {
+        require(bytes.isNotEmpty()) { "Avatar image is empty" }
+        val response = http.post(
+            "${baseUrl()}/storage/buckets/${AppwriteConfig.BUCKET_PROFILE_AVATARS}/files",
+        ) {
+            applyAppwriteHeaders(includeSession = true)
+            setBody(
+                MultiPartFormDataContent(
+                    formData {
+                        append("fileId", "unique()")
+                        append("permissions[]", "read(\"any\")")
+                        append("file", bytes, Headers.build {
+                            append(HttpHeaders.ContentDisposition, "form-data; name=\"file\"; filename=\"$fileName\"")
+                            append(HttpHeaders.ContentType, contentType)
+                        })
+                    },
+                ),
+            )
+        }
+        val body = response.requireSuccess()
+        val fileId = json.parseToJsonElement(body).jsonObject["\$id"]?.jsonPrimitive?.content
+            ?: throw AppwriteException(500, "missing_file_id", "Appwrite did not return an avatar file id")
+        return "${baseUrl()}/storage/buckets/${AppwriteConfig.BUCKET_PROFILE_AVATARS}/files/$fileId/view?project=${AppwriteConfig.PROJECT_ID}"
+    }
 
     private fun io.ktor.client.request.HttpRequestBuilder.applyAppwriteHeaders(includeSession: Boolean = true) {
         header("X-Appwrite-Project", AppwriteConfig.PROJECT_ID)
