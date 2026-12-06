@@ -2,17 +2,20 @@ package com.nuvio.app.core.auth
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppVersionConfig
-import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.core.sync.SyncClientIdentity
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.ExperimentalTime
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -31,6 +34,7 @@ object DeviceSessionRegistration {
     private val registrationMutex = Mutex()
     private var lastRegistration: TimeMark? = null
 
+    @OptIn(ExperimentalTime::class)
     suspend fun registerIfAuthenticated(force: Boolean = false): Boolean {
         val authState = AuthRepository.state.value as? AuthState.Authenticated ?: return false
         if (authState.isAnonymous) return false
@@ -40,15 +44,33 @@ object DeviceSessionRegistration {
                 return@withLock true
             }
 
+            val installationId = SyncClientIdentity.currentClientId()
             val metadata = currentDeviceClientMetadata()
-            val params = buildDeviceRegistrationParams(
-                installationId = SyncClientIdentity.currentClientId(),
-                clientVersion = AppVersionConfig.VERSION_NAME,
-                metadata = metadata,
-            )
+            val data = buildJsonObject {
+                put("userId", authState.userId)
+                put("installationId", installationId)
+                put("clientName", CLIENT_NAME)
+                put("clientVersion", AppVersionConfig.VERSION_NAME)
+                put("platform", metadata.platform)
+                put("deviceName", metadata.deviceName)
+                put("lastSeenAt", Clock.System.now().toString())
+            }
 
             try {
-                SupabaseProvider.client.postgrest.rpc("register_current_device", params)
+                val existing = AppwriteClient.listRows(
+                    tableId = AppwriteConfig.TABLE_DEVICES,
+                    queries = listOf(
+                        AppwriteQuery.equal("userId", authState.userId),
+                        AppwriteQuery.equal("installationId", installationId),
+                        AppwriteQuery.limit(1),
+                    ),
+                ).firstOrNull()
+                val existingId = existing?.get("\$id")?.jsonPrimitive?.content
+                if (!existingId.isNullOrBlank()) {
+                    AppwriteClient.updateRow(AppwriteConfig.TABLE_DEVICES, existingId, data)
+                } else {
+                    AppwriteClient.createRow(AppwriteConfig.TABLE_DEVICES, data, authState.userId)
+                }
                 lastRegistration = TimeSource.Monotonic.markNow()
                 true
             } catch (error: CancellationException) {

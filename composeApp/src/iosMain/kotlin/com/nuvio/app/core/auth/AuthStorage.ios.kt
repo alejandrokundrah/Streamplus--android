@@ -4,6 +4,7 @@ import platform.Foundation.NSUserDefaults
 
 actual object AuthStorage {
     private const val KEY_ANONYMOUS_USER_ID = "anonymous_user_id"
+    private const val KEY_APPWRITE_SESSION = "appwrite_session"
 
     actual fun loadAnonymousUserId(): String? =
         NSUserDefaults.standardUserDefaults.stringForKey(KEY_ANONYMOUS_USER_ID)
@@ -14,6 +15,17 @@ actual object AuthStorage {
 
     actual fun clearAnonymousUserId() {
         NSUserDefaults.standardUserDefaults.removeObjectForKey(KEY_ANONYMOUS_USER_ID)
+    }
+
+    actual fun loadAppwriteSession(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(KEY_APPWRITE_SESSION)
+
+    actual fun saveAppwriteSession(session: String) {
+        NSUserDefaults.standardUserDefaults.setObject(session, forKey = KEY_APPWRITE_SESSION)
+    }
+
+    actual fun clearAppwriteSession() {
+        NSUserDefaults.standardUserDefaults.removeObjectForKey(KEY_APPWRITE_SESSION)
     }
 
     actual fun loadFlag(key: String): Boolean =

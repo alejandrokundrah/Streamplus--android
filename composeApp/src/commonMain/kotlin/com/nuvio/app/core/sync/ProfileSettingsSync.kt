@@ -3,7 +3,10 @@ package com.nuvio.app.core.sync
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsStorage
 import com.nuvio.app.features.debrid.DebridSettingsRepository
@@ -35,9 +38,9 @@ import com.nuvio.app.features.trakt.TraktSettingsStorage
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesStorage
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -59,6 +62,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 private const val PUSH_DEBOUNCE_MS = 1500L
@@ -118,16 +122,19 @@ object ProfileSettingsSync {
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
                 val localSignature = buildSignature(localBlob)
 
-                val params = buildJsonObject {
-                    put("p_profile_id", profileId)
-                    put("p_platform", MOBILE_SYNC_PLATFORM)
-                }
-                val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_settings_blob", params)
+                val userId = AuthRepository.state.value.userId ?: return@withLock false
+                val row = AppwriteClient.listRows(
+                    tableId = AppwriteConfig.TABLE_PROFILE_SETTINGS,
+                    queries = listOf(
+                        AppwriteQuery.equal("userId", userId),
+                        AppwriteQuery.equal("profileId", profileId),
+                        AppwriteQuery.limit(1),
+                    ),
+                ).firstOrNull()
                 if (ProfileRepository.activeProfileId != profileId) return@withLock false
-                val response = result.decodeList<SettingsBlobResponse>().firstOrNull()
-                val remoteJson = response?.settingsJson
+                val settingsJsonStr = row?.get("settingsJson")?.jsonPrimitive?.content
 
-                if (remoteJson == null) {
+                if (settingsJsonStr.isNullOrBlank()) {
                     log.i { "pull(profileId=$profileId) — no remote settings blob found" }
                     return@withLock false
                 }
@@ -135,7 +142,7 @@ object ProfileSettingsSync {
                 isApplyingRemoteBlob = true
                 try {
                     val remoteBlob = runCatching {
-                        json.decodeFromJsonElement(MobileProfileSettingsBlob.serializer(), remoteJson)
+                        json.decodeFromString(MobileProfileSettingsBlob.serializer(), settingsJsonStr)
                     }.getOrElse { error ->
                         log.e(error) { "pull(profileId=$profileId) — failed to decode remote settings blob" }
                         return@withLock false
@@ -224,14 +231,21 @@ object ProfileSettingsSync {
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     private suspend fun pushToRemoteLocked(profileId: Int, blob: MobileProfileSettingsBlob) {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_platform", MOBILE_SYNC_PLATFORM)
-            put("p_settings_json", json.encodeToJsonElement(MobileProfileSettingsBlob.serializer(), blob))
-            putSyncOriginClientId()
+        val userId = AuthRepository.state.value.userId ?: return
+        val data = buildJsonObject {
+            put("userId", userId)
+            put("profileId", profileId)
+            put("settingsJson", json.encodeToString(MobileProfileSettingsBlob.serializer(), blob))
+            put("updatedAt", Clock.System.now().toString())
         }
-        SupabaseProvider.client.postgrest.rpc("sync_push_profile_settings_blob", params)
+        AppwriteClient.upsertProfileRow(
+            tableId = AppwriteConfig.TABLE_PROFILE_SETTINGS,
+            userId = userId,
+            profileId = profileId,
+            data = data,
+        )
         log.d { "pushToRemoteLocked(profileId=$profileId) — success" }
     }
 

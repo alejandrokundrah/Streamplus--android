@@ -3,13 +3,14 @@ package com.nuvio.app.features.home
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.core.sync.HOME_CATALOG_SHARED_SYNC_PLATFORM
-import com.nuvio.app.core.sync.putSyncOriginClientId
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.profiles.ProfileRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 @Serializable
@@ -151,13 +153,18 @@ object HomeCatalogSettingsSyncService {
             val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
             val jsonElement = mergedSharedPayloadJson(token, payload)
 
-            val params = buildJsonObject {
-                put("p_profile_id", token.profileId)
-                put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
-                put("p_settings_json", jsonElement)
-                putSyncOriginClientId()
+            val data = buildJsonObject {
+                put("userId", token.userId)
+                put("profileId", token.profileId)
+                put("settingsJson", jsonElement.toString())
+                put("updatedAt", Clock.System.now().toString())
             }
-            SupabaseProvider.client.postgrest.rpc("sync_push_home_catalog_settings", params)
+            AppwriteClient.upsertProfileRow(
+                tableId = AppwriteConfig.TABLE_HOME_CATALOG_SETTINGS,
+                userId = token.userId,
+                profileId = token.profileId,
+                data = data,
+            )
             cachedSharedSettings = CachedSharedSettings(token = token, settingsJson = jsonElement)
             log.d { "pushToRemote — success" }
         }.onFailure { e ->
@@ -195,12 +202,18 @@ object HomeCatalogSettingsSyncService {
     private suspend fun fetchRemoteBlob(
         profileId: Int,
     ): SupabaseHomeCatalogSettingsBlob? {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
-        }
-        val result = SupabaseProvider.client.postgrest.rpc("sync_pull_home_catalog_settings", params)
-        return result.decodeList<SupabaseHomeCatalogSettingsBlob>().firstOrNull()
+        val userId = AuthRepository.state.value.userId ?: return null
+        val row = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_HOME_CATALOG_SETTINGS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.limit(1),
+            ),
+        ).firstOrNull() ?: return null
+        val settingsStr = row["settingsJson"]?.jsonPrimitive?.content ?: return null
+        val settingsObj = runCatching { json.parseToJsonElement(settingsStr).jsonObject }.getOrNull() ?: return null
+        return SupabaseHomeCatalogSettingsBlob(settingsJson = settingsObj)
     }
 
     private fun decodePayloadPreservingLocalDefaults(

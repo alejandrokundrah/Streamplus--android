@@ -3,12 +3,15 @@ package com.nuvio.app.features.addons
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.core.sync.putSyncOriginClientId
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.profiles.ProfileRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.query.Order
-import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -128,13 +131,21 @@ object AddonRepository {
         currentProfileId = resolveEffectiveProfileId(profileId)
         log.i { "pullFromServer() — profileId=$profileId, initialized=$initialized" }
         runCatching {
-            val rows = SupabaseProvider.client.postgrest
-                .from("addons")
-                .select {
-                    filter { eq("profile_id", currentProfileId) }
-                    order("sort_order", Order.ASCENDING)
-                }
-                .decodeList<AddonRow>()
+            val userId = AuthRepository.state.value.userId ?: return@runCatching
+            val row = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_ADDONS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", currentProfileId),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val addonsJsonStr = row?.get("addonsJson")?.jsonPrimitive?.content
+            val rows = if (!addonsJsonStr.isNullOrBlank()) {
+                json.decodeFromString<List<AddonRow>>(addonsJsonStr)
+            } else {
+                emptyList()
+            }
 
             val rowsByUrl = linkedMapOf<String, AddonRow>()
             rows.forEach { row ->
@@ -404,12 +415,19 @@ object AddonRepository {
                     return@launch
                 }
                 log.d { "pushToServer() — profileId=$profileId, pushing ${addons.size} addons" }
-                val params = buildJsonObject {
-                    put("p_profile_id", profileId)
-                    put("p_addons", json.encodeToJsonElement(addons))
-                    putSyncOriginClientId()
+                val userId = AuthRepository.state.value.userId ?: return@launch
+                val data = buildJsonObject {
+                    put("userId", userId)
+                    put("profileId", profileId)
+                    put("addonsJson", json.encodeToString(addons))
+                    put("updatedAt", Clock.System.now().toString())
                 }
-                SupabaseProvider.client.postgrest.rpc("sync_push_addons", params)
+                AppwriteClient.upsertProfileRow(
+                    tableId = AppwriteConfig.TABLE_ADDONS,
+                    userId = userId,
+                    profileId = profileId,
+                    data = data,
+                )
                 log.d { "pushToServer() — success" }
             } catch (error: CancellationException) {
                 throw error

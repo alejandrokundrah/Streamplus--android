@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 actual object AuthStorage {
     private const val PREFS_NAME = "nuvio_auth"
     private const val KEY_ANONYMOUS_USER_ID = "anonymous_user_id"
+    private const val KEY_APPWRITE_SESSION = "appwrite_session"
 
     private var preferences: SharedPreferences? = null
 
@@ -22,6 +23,17 @@ actual object AuthStorage {
 
     actual fun clearAnonymousUserId() {
         preferences?.edit()?.remove(KEY_ANONYMOUS_USER_ID)?.apply()
+    }
+
+    actual fun loadAppwriteSession(): String? =
+        preferences?.getString(KEY_APPWRITE_SESSION, null)
+
+    actual fun saveAppwriteSession(session: String) {
+        preferences?.edit()?.putString(KEY_APPWRITE_SESSION, session)?.apply()
+    }
+
+    actual fun clearAppwriteSession() {
+        preferences?.edit()?.remove(KEY_APPWRITE_SESSION)?.apply()
     }
 
     actual fun loadFlag(key: String): Boolean =

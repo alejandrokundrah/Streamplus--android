@@ -50,15 +50,15 @@ object ServerConfigurationRepository {
 }
 
 internal fun officialConfiguration() = ServerConfiguration(
-    backendUrl = SupabaseConfig.URL.trim().trimEnd('/'),
-    publishableKey = SupabaseConfig.ANON_KEY.trim(),
+    backendUrl = AppwriteConfig.ENDPOINT.trim().trimEnd('/'),
+    publishableKey = AppwriteConfig.PROJECT_ID,
     capabilities = ServerCapabilities(
         emailPasswordAuth = true,
-        tvLogin = true,
-        watchParty = true,
+        tvLogin = false,
+        watchParty = false,
     ),
     isCustom = false,
-    fallbackBackendUrl = SupabaseConfig.FALLBACK_URL.trim().trimEnd('/').takeIf { it.isNotBlank() },
+    fallbackBackendUrl = null,
 )
 
 internal fun isPublicServerHost(url: String): Boolean {

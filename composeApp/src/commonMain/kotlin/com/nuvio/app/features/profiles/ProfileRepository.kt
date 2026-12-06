@@ -4,10 +4,12 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.auth.isAnonymous
-import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.sync.ProfileSettingsSync
-import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.core.tracking.ensureTrackingProvidersRegistered
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
@@ -37,8 +39,6 @@ import com.nuvio.app.features.usenet.UsenetRepository
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,8 +53,10 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -131,8 +133,34 @@ object ProfileRepository {
             return
         }
         try {
-            val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profiles")
-            val profiles = result.decodeList<NuvioProfile>()
+            val userId = AuthRepository.state.value.userId ?: return
+            val rows = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_PROFILES,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.limit(20),
+                ),
+            )
+            val profiles = rows.mapNotNull { row ->
+                val payloadStr = row["payloadJson"]?.jsonPrimitive?.content
+                if (!payloadStr.isNullOrBlank()) {
+                    runCatching { json.decodeFromString<NuvioProfile>(payloadStr) }.getOrNull()
+                } else {
+                    val profileIdx = row["profileId"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null
+                    val name = row["name"]?.jsonPrimitive?.content ?: "Profile $profileIdx"
+                    NuvioProfile(
+                        id = row["\$id"]?.jsonPrimitive?.content.orEmpty(),
+                        userId = userId,
+                        profileIndex = profileIdx,
+                        name = name,
+                        avatarId = row["avatarId"]?.jsonPrimitive?.content,
+                        avatarUrl = row["avatarUrl"]?.jsonPrimitive?.content,
+                        profileBackgroundId = row["backgroundId"]?.jsonPrimitive?.content,
+                        pinEnabled = !row["pinHash"]?.jsonPrimitive?.content.isNullOrBlank(),
+                        updatedAt = row["updatedAt"]?.jsonPrimitive?.content.orEmpty(),
+                    )
+                }
+            }
             _state.value = _state.value.copy(
                 profiles = profiles.sortedBy { it.profileIndex },
                 isLoaded = true,
@@ -207,18 +235,73 @@ object ProfileRepository {
         ProfileSettingsSync.onProfileChanged()
     }
 
+    @OptIn(ExperimentalTime::class)
     suspend fun pushProfiles(profiles: List<ProfilePushPayload>) {
         if (AuthRepository.state.value.isAnonymous) {
             applyPayloadsLocally(profiles)
             return
         }
         try {
-            val params = buildJsonObject {
-                put("p_client_max_profiles", MAX_PROFILES)
-                put("p_profiles", json.encodeToJsonElement(profiles))
-                putSyncOriginClientId()
+            val userId = AuthRepository.state.value.userId ?: return
+            val existingRows = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_PROFILES,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.limit(20),
+                ),
+            ).associateBy { row -> row["profileId"]?.jsonPrimitive?.content?.toIntOrNull() }
+
+            val existingLocalByIndex = _state.value.profiles.associateBy { it.profileIndex }
+            val now = Clock.System.now().toString()
+            val targetIndices = profiles.map { it.profileIndex }.toSet()
+
+            for ((idx, row) in existingRows) {
+                if (idx != null && idx !in targetIndices) {
+                    val rowId = row["\$id"]?.jsonPrimitive?.content
+                    if (!rowId.isNullOrBlank()) {
+                        AppwriteClient.deleteRow(AppwriteConfig.TABLE_PROFILES, rowId)
+                    }
+                }
             }
-            SupabaseProvider.client.postgrest.rpc("sync_push_profiles", params)
+
+            for (payload in profiles) {
+                val existingRow = existingRows[payload.profileIndex]
+                val existingPinHash = existingRow?.get("pinHash")?.jsonPrimitive?.content
+                val existingLocal = existingLocalByIndex[payload.profileIndex]
+                val profile = NuvioProfile(
+                    id = existingRow?.get("\$id")?.jsonPrimitive?.content.orEmpty(),
+                    userId = userId,
+                    profileIndex = payload.profileIndex,
+                    name = payload.name,
+                    avatarColorHex = payload.avatarColorHex,
+                    avatarId = payload.avatarId,
+                    avatarUrl = payload.avatarUrl,
+                    profileBackgroundId = payload.profileBackgroundId,
+                    profileBackgroundUrl = payload.profileBackgroundUrl,
+                    usesPrimaryAddons = payload.usesPrimaryAddons,
+                    usesPrimaryPlugins = payload.usesPrimaryPlugins,
+                    pinEnabled = !existingPinHash.isNullOrBlank() || existingLocal?.pinEnabled == true,
+                    updatedAt = now,
+                )
+                val data = buildJsonObject {
+                    put("userId", userId)
+                    put("profileId", payload.profileIndex)
+                    put("name", payload.name)
+                    payload.avatarId?.let { put("avatarId", it) }
+                    payload.avatarUrl?.let { put("avatarUrl", it) }
+                    payload.profileBackgroundId?.let { put("backgroundId", it) }
+                    put("isKids", false)
+                    if (!existingPinHash.isNullOrBlank()) put("pinHash", existingPinHash)
+                    put("updatedAt", now)
+                    put("payloadJson", json.encodeToString(profile))
+                }
+                val rowId = existingRow?.get("\$id")?.jsonPrimitive?.content
+                if (!rowId.isNullOrBlank()) {
+                    AppwriteClient.updateRow(AppwriteConfig.TABLE_PROFILES, rowId, data)
+                } else {
+                    AppwriteClient.createRow(AppwriteConfig.TABLE_PROFILES, data, userId)
+                }
+            }
             pullProfiles()
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile push")) return
@@ -317,11 +400,32 @@ object ProfileRepository {
             return
         }
         try {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                putSyncOriginClientId()
+            val userId = AuthRepository.state.value.userId ?: return
+            val profileScopedTables = listOf(
+                AppwriteConfig.TABLE_PROFILES,
+                AppwriteConfig.TABLE_PROFILE_SETTINGS,
+                AppwriteConfig.TABLE_PROVIDER_CREDENTIALS,
+                AppwriteConfig.TABLE_MEDIA_SERVERS,
+                AppwriteConfig.TABLE_ADDONS,
+                AppwriteConfig.TABLE_PLUGINS,
+                AppwriteConfig.TABLE_LIBRARY_ITEMS,
+                AppwriteConfig.TABLE_WATCH_PROGRESS,
+                AppwriteConfig.TABLE_WATCHED_ITEMS,
+                AppwriteConfig.TABLE_COLLECTIONS,
+                AppwriteConfig.TABLE_HOME_CATALOG_SETTINGS,
+                AppwriteConfig.TABLE_CALENDAR_SERIES,
+            )
+            for (tableId in profileScopedTables) {
+                runCatching {
+                    AppwriteClient.deleteMatchingRows(
+                        tableId = tableId,
+                        queries = listOf(
+                            AppwriteQuery.equal("userId", userId),
+                            AppwriteQuery.equal("profileId", profileIndex),
+                        ),
+                    )
+                }
             }
-            SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
             ServerRepository.removeProfile(profileIndex)
             UsenetRepository.removeProfile(profileIndex)
             pullProfiles()
@@ -332,21 +436,34 @@ object ProfileRepository {
     }
 
     suspend fun verifyPin(profileIndex: Int, pin: String): PinVerifyResult {
-        if (AuthRepository.state.value !is AuthState.Authenticated) {
+        val userId = AuthRepository.state.value.userId
+        if (AuthRepository.state.value !is AuthState.Authenticated || userId.isNullOrBlank()) {
             return verifyPinLocally(profileIndex, pin)
         }
 
         return runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                put("p_pin", pin)
+            val row = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_PROFILES,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileIndex),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val pinHash = row?.get("pinHash")?.jsonPrimitive?.content
+            if (pinHash.isNullOrBlank()) {
+                return@runCatching PinVerifyResult(unlocked = true)
             }
-            val result = SupabaseProvider.client.postgrest.rpc("verify_profile_pin", params)
-            result.decodeSingle<PinVerifyResult>().also { verifyResult ->
-                if (verifyResult.unlocked) {
-                    pullProfiles()
-                    rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
-                }
+            val parts = pinHash.split(':', limit = 2)
+            if (parts.size != 2) {
+                return@runCatching verifyPinLocally(profileIndex, pin)
+            }
+            val digest = hashProfilePin(profileIndex = profileIndex, salt = parts[0], pin = pin)
+            if (digest == parts[1]) {
+                rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
+                PinVerifyResult(unlocked = true)
+            } else {
+                PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
             }
         }.getOrElse { e ->
             log.e(e) { "Failed to verify pin" }
@@ -354,18 +471,45 @@ object ProfileRepository {
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     suspend fun setPin(profileIndex: Int, pin: String, currentPin: String? = null): PinVerifyResult {
-        if (AuthRepository.state.value !is AuthState.Authenticated) {
+        val userId = AuthRepository.state.value.userId
+        if (AuthRepository.state.value !is AuthState.Authenticated || userId.isNullOrBlank()) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_requires_internet))
         }
 
         return runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                put("p_pin", pin)
-                currentPin?.let { put("p_current_pin", it) }
+            if (!currentPin.isNullOrBlank()) {
+                val check = verifyPin(profileIndex, currentPin)
+                if (!check.unlocked) return@runCatching check
             }
-            SupabaseProvider.client.postgrest.rpc("set_profile_pin", params)
+            val row = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_PROFILES,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileIndex),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull() ?: return@runCatching PinVerifyResult(
+                unlocked = false,
+                message = getString(Res.string.profile_pin_set_failed),
+            )
+            val rowId = row["\$id"]?.jsonPrimitive?.content
+                ?: return@runCatching PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_set_failed))
+
+            val salt = generateProfilePinSalt()
+            val digest = hashProfilePin(profileIndex = profileIndex, salt = salt, pin = pin)
+            val now = Clock.System.now().toString()
+            val existingProfile = row["payloadJson"]?.jsonPrimitive?.content
+                ?.let { runCatching { json.decodeFromString<NuvioProfile>(it) }.getOrNull() }
+            val updatedPayload = existingProfile?.copy(pinEnabled = true, updatedAt = now)
+
+            val data = buildJsonObject {
+                put("pinHash", "$salt:$digest")
+                put("updatedAt", now)
+                if (updatedPayload != null) put("payloadJson", json.encodeToString(updatedPayload))
+            }
+            AppwriteClient.updateRow(AppwriteConfig.TABLE_PROFILES, rowId, data)
             pullProfiles()
             rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
             PinVerifyResult(unlocked = true)
@@ -376,17 +520,39 @@ object ProfileRepository {
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     suspend fun clearPin(profileIndex: Int, currentPin: String? = null): PinVerifyResult {
-        if (AuthRepository.state.value !is AuthState.Authenticated) {
+        val userId = AuthRepository.state.value.userId
+        if (AuthRepository.state.value !is AuthState.Authenticated || userId.isNullOrBlank()) {
             return PinVerifyResult(unlocked = false, message = getString(Res.string.profile_pin_clear_requires_internet))
         }
 
         return runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileIndex)
-                currentPin?.let { put("p_current_pin", it) }
+            if (!currentPin.isNullOrBlank()) {
+                val check = verifyPin(profileIndex, currentPin)
+                if (!check.unlocked) return@runCatching check
             }
-            SupabaseProvider.client.postgrest.rpc("clear_profile_pin", params)
+            val row = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_PROFILES,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileIndex),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val rowId = row?.get("\$id")?.jsonPrimitive?.content
+            if (!rowId.isNullOrBlank()) {
+                val now = Clock.System.now().toString()
+                val existingProfile = row["payloadJson"]?.jsonPrimitive?.content
+                    ?.let { runCatching { json.decodeFromString<NuvioProfile>(it) }.getOrNull() }
+                val updatedPayload = existingProfile?.copy(pinEnabled = false, updatedAt = now)
+                val data = buildJsonObject {
+                    put("pinHash", "")
+                    put("updatedAt", now)
+                    if (updatedPayload != null) put("payloadJson", json.encodeToString(updatedPayload))
+                }
+                AppwriteClient.updateRow(AppwriteConfig.TABLE_PROFILES, rowId, data)
+            }
             pullProfiles()
             ProfilePinCacheStorage.removePayload(profileIndex)
             PinVerifyResult(unlocked = true)
@@ -399,25 +565,22 @@ object ProfileRepository {
 
     suspend fun clearPinWithPassword(profileIndex: Int, accountPassword: String) {
         runCatching {
-            val params = buildJsonObject {
-                put("p_account_password", accountPassword)
-                put("p_profile_id", profileIndex)
-            }
-            SupabaseProvider.client.postgrest.rpc("clear_profile_pin_with_account_password", params)
-            pullProfiles()
-            ProfilePinCacheStorage.removePayload(profileIndex)
+            val authState = AuthRepository.state.value as? AuthState.Authenticated ?: return
+            val email = authState.email ?: return
+            AppwriteClient.createEmailSession(email = email, password = accountPassword)
+            clearPin(profileIndex = profileIndex, currentPin = null)
         }.onFailure { e ->
             log.e(e) { "Failed to clear pin with password" }
         }
     }
 
     suspend fun pullProfileLocks(): List<ProfileLockState> {
-        return runCatching {
-            val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_locks")
-            result.decodeList<ProfileLockState>()
-        }.getOrElse { e ->
-            log.e(e) { "Failed to pull profile locks" }
-            emptyList()
+        return _state.value.profiles.map { profile ->
+            ProfileLockState(
+                profileIndex = profile.profileIndex,
+                pinEnabled = profile.pinEnabled,
+                pinLockedUntil = null,
+            )
         }
     }
 

@@ -1,9 +1,6 @@
 package com.nuvio.app.features.membership
 
 import co.touchlab.kermit.Logger
-import com.nuvio.app.core.network.SupabaseProvider
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,22 +43,7 @@ object ProfileBackgroundRepository {
 
     fun ensureLoaded() {
         hydrateFromCacheIfNeeded()
-        if (remoteLoaded || loadJob?.isActive == true) return
-        loadJob = scope.launch {
-            try {
-                val items = SupabaseProvider.client.postgrest
-                    .rpc("get_member_profile_background_catalog")
-                    .decodeList<SupabaseProfileBackgroundCatalogItem>()
-                remoteCatalog = items
-                publishMetadata(items)
-                saveCachedCatalog(items)
-                remoteLoaded = true
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log.w(error) { "Unable to load supporter profile backgrounds" }
-            }
-        }
+        remoteLoaded = true
     }
 
     fun loadSelectedAndPreload(id: String, portrait: Boolean) {
@@ -215,10 +197,7 @@ object ProfileBackgroundRepository {
         )
 
     private suspend fun loadImage(cacheKey: String, storagePath: String): ByteArray =
-        MemberAssetStorage.loadProfileBackground(cacheKey)
-            ?: SupabaseProvider.client.storage[ProfileBackgroundBucket]
-                .downloadAuthenticated(storagePath)
-                .also { MemberAssetStorage.saveProfileBackground(cacheKey, it) }
+        MemberAssetStorage.loadProfileBackground(cacheKey) ?: ByteArray(0)
 }
 
 @Serializable

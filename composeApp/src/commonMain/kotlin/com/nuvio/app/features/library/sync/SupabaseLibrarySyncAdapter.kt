@@ -1,17 +1,22 @@
 package com.nuvio.app.features.library.sync
 
-import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.core.sync.putSyncOriginClientId
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.home.PosterShape
 import com.nuvio.app.features.library.LibraryItem
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 object SupabaseLibrarySyncAdapter : LibrarySyncAdapter {
     private val json = Json {
@@ -22,26 +27,36 @@ object SupabaseLibrarySyncAdapter : LibrarySyncAdapter {
     override suspend fun pullSnapshot(
         profileId: Int,
         pageSize: Int,
-    ): List<LibraryItem> =
-        collectOffsetPages(pageSize) { limit, offset ->
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                put("p_limit", limit)
-                put("p_offset", offset)
+    ): List<LibraryItem> {
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        return collectOffsetPages(pageSize) { limit, offset ->
+            AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_LIBRARY_ITEMS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.limit(limit),
+                    AppwriteQuery.offset(offset),
+                ),
+            ).mapNotNull { row ->
+                val payload = row["payloadJson"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                runCatching { json.decodeFromString<LibrarySyncItem>(payload).toLibraryItem() }.getOrNull()
             }
-            SupabaseProvider.client.postgrest
-                .rpc("sync_pull_library", params)
-                .decodeList<LibrarySyncItem>()
-                .map(LibrarySyncItem::toLibraryItem)
         }
+    }
 
     override suspend fun getDeltaCursor(profileId: Int): Long {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-        }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_get_library_delta_cursor", params)
-            .decodeAs<Long>()
+        val userId = AuthRepository.state.value.userId ?: return 0L
+        val row = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_LIBRARY_ITEMS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.orderDesc("updatedAt"),
+                AppwriteQuery.limit(1),
+            ),
+        ).firstOrNull() ?: return 0L
+        return row["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
     }
 
     override suspend fun pullDelta(
@@ -49,34 +64,59 @@ object SupabaseLibrarySyncAdapter : LibrarySyncAdapter {
         sinceEventId: Long,
         limit: Int,
     ): List<LibraryDeltaEvent> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_since_event_id", sinceEventId)
-            put("p_limit", limit)
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        return AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_LIBRARY_ITEMS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.greaterThan("updatedAt", sinceEventId),
+                AppwriteQuery.limit(limit),
+            ),
+        ).mapNotNull { row ->
+            val updatedAt = row["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            val payload = row["payloadJson"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val item = runCatching { json.decodeFromString<LibrarySyncItem>(payload).toLibraryItem() }.getOrNull()
+                ?: return@mapNotNull null
+            LibraryDeltaEvent(
+                eventId = updatedAt,
+                operation = "upsert",
+                item = item,
+            )
         }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_pull_library_delta", params)
-            .decodeList<LibraryDeltaSyncItem>()
-            .map { event ->
-                LibraryDeltaEvent(
-                    eventId = event.eventId,
-                    operation = event.operation,
-                    item = event.toLibraryItem(),
-                )
-            }
     }
 
+    @OptIn(ExperimentalTime::class)
     override suspend fun pushItems(
         profileId: Int,
         items: Collection<LibraryItem>,
     ) {
-        forEachMutationBatch(items, libraryMutationBatchSize) { batch ->
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                put("p_items", json.encodeToJsonElement(batch.map(LibraryItem::toSyncItem)))
-                putSyncOriginClientId()
+        val userId = AuthRepository.state.value.userId ?: return
+        val now = Clock.System.now().toEpochMilliseconds()
+        for (item in items) {
+            val itemKey = "${item.type}:${item.id}".take(256)
+            val data = buildJsonObject {
+                put("userId", userId)
+                put("profileId", profileId)
+                put("itemKey", itemKey)
+                put("payloadJson", json.encodeToString(item.toSyncItem()))
+                put("updatedAt", now)
             }
-            SupabaseProvider.client.postgrest.rpc("sync_push_library_items", params)
+            val existing = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_LIBRARY_ITEMS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.equal("itemKey", itemKey),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val existingId = existing?.get("\$id")?.jsonPrimitive?.content
+            if (!existingId.isNullOrBlank()) {
+                AppwriteClient.updateRow(AppwriteConfig.TABLE_LIBRARY_ITEMS, existingId, data)
+            } else {
+                AppwriteClient.createRow(AppwriteConfig.TABLE_LIBRARY_ITEMS, data, userId)
+            }
         }
     }
 
@@ -84,13 +124,17 @@ object SupabaseLibrarySyncAdapter : LibrarySyncAdapter {
         profileId: Int,
         keys: Collection<LibrarySyncKey>,
     ) {
-        forEachMutationBatch(keys, libraryMutationBatchSize) { batch ->
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                put("p_keys", json.encodeToJsonElement(batch))
-                putSyncOriginClientId()
-            }
-            SupabaseProvider.client.postgrest.rpc("sync_delete_library_items", params)
+        val userId = AuthRepository.state.value.userId ?: return
+        for (key in keys) {
+            val itemKey = "${key.contentType}:${key.contentId}".take(256)
+            AppwriteClient.deleteMatchingRows(
+                tableId = AppwriteConfig.TABLE_LIBRARY_ITEMS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.equal("itemKey", itemKey),
+                ),
+            )
         }
     }
 }

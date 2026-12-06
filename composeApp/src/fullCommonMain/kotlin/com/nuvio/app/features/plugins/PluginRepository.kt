@@ -1,16 +1,20 @@
 package com.nuvio.app.features.plugins
 
 import co.touchlab.kermit.Logger
-import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfilePreload
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.plugins.runtime.PluginRuntime
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.query.Order
-import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -134,13 +138,21 @@ actual object PluginRepository {
         val effectiveProfileId = resolveEffectiveProfileId(profileId)
         ensureStateLoadedForProfile(effectiveProfileId)
         runCatching {
-            val rows = SupabaseProvider.client.postgrest
-                .from("plugins")
-                .select {
-                    filter { eq("profile_id", currentProfileId) }
-                    order("sort_order", Order.ASCENDING)
-                }
-                .decodeList<PluginRow>()
+            val userId = AuthRepository.state.value.userId ?: return@runCatching
+            val row = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_PLUGINS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", currentProfileId),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val pluginsJsonStr = row?.get("pluginsJson")?.jsonPrimitive?.content
+            val rows = if (!pluginsJsonStr.isNullOrBlank()) {
+                json.decodeFromString<List<PluginRow>>(pluginsJsonStr)
+            } else {
+                emptyList()
+            }
 
             val urls = dedupeManifestUrls(rows.map { it.url })
             val existingState = _uiState.value
@@ -528,11 +540,19 @@ actual object PluginRepository {
                     )
                 }
 
-                val params = buildJsonObject {
-                    put("p_profile_id", currentProfileId)
-                    put("p_plugins", json.encodeToJsonElement(repos))
+                val userId = AuthRepository.state.value.userId ?: return@launch
+                val data = buildJsonObject {
+                    put("userId", userId)
+                    put("profileId", currentProfileId)
+                    put("pluginsJson", json.encodeToString(repos))
+                    put("updatedAt", Clock.System.now().toString())
                 }
-                SupabaseProvider.client.postgrest.rpc("sync_push_plugins", params)
+                AppwriteClient.upsertProfileRow(
+                    tableId = AppwriteConfig.TABLE_PLUGINS,
+                    userId = userId,
+                    profileId = currentProfileId,
+                    data = data,
+                )
             }.onFailure { error ->
                 log.e(error) { "pushToServer failed" }
             }

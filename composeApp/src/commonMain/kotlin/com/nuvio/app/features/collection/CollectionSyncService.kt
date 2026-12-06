@@ -3,11 +3,13 @@ package com.nuvio.app.features.collection
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.core.sync.putSyncOriginClientId
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.profiles.ProfileRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +21,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 object CollectionSyncService {
@@ -47,25 +49,26 @@ object CollectionSyncService {
     suspend fun pullFromServer(profileId: Int) {
         if (ProfileRepository.activeProfileId != profileId) return
         runCatching {
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-            }
-            val result = SupabaseProvider.client.postgrest.rpc("sync_pull_collections", params)
+            val userId = AuthRepository.state.value.userId ?: return@runCatching
+            val row = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_COLLECTIONS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
             if (ProfileRepository.activeProfileId != profileId) return@runCatching
-            val blobs = result.decodeList<SupabaseCollectionBlob>()
-            val blob = blobs.firstOrNull()
+            val remoteJson = row?.get("collectionsJson")?.jsonPrimitive?.content
 
-            if (blob == null) {
+            if (remoteJson.isNullOrBlank()) {
                 log.i { "pullFromServer — no remote collections found" }
                 return
             }
 
-            val remoteCollectionsJson = if (blob.collectionsJson == JsonNull) {
-                JsonArray(emptyList())
-            } else {
-                blob.collectionsJson
-            }
-            val remoteJson = remoteCollectionsJson.toString()
+            val remoteCollectionsJson = runCatching {
+                json.parseToJsonElement(remoteJson)
+            }.getOrDefault(JsonArray(emptyList()))
             val localJson = CollectionRepository.exportToJson()
             if (ProfileRepository.activeProfileId != profileId) return@runCatching
 
@@ -106,21 +109,26 @@ object CollectionSyncService {
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     private suspend fun pushToRemote(profileId: Int) {
         runCatching {
+            val userId = AuthRepository.state.value.userId ?: return@runCatching
             if (ProfileRepository.activeProfileId != profileId) return@runCatching
             val collectionsJson = CollectionRepository.exportToJson()
             if (ProfileRepository.activeProfileId != profileId) return@runCatching
-            val jsonElement = runCatching {
-                json.parseToJsonElement(collectionsJson)
-            }.getOrDefault(JsonArray(emptyList()))
 
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                put("p_collections_json", jsonElement)
-                putSyncOriginClientId()
+            val data = buildJsonObject {
+                put("userId", userId)
+                put("profileId", profileId)
+                put("collectionsJson", collectionsJson)
+                put("updatedAt", Clock.System.now().toString())
             }
-            SupabaseProvider.client.postgrest.rpc("sync_push_collections", params)
+            AppwriteClient.upsertProfileRow(
+                tableId = AppwriteConfig.TABLE_COLLECTIONS,
+                userId = userId,
+                profileId = profileId,
+                data = data,
+            )
             log.d { "pushToRemote — success" }
         }.onFailure { e ->
             log.e(e) { "pushToRemote — FAILED" }

@@ -1,15 +1,21 @@
 package com.nuvio.app.features.calendar
 
-import com.nuvio.app.core.network.SupabaseProvider
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 internal const val CALENDAR_PUSH_BATCH_SIZE = 100
 
@@ -48,22 +54,53 @@ internal fun encodeCalendarPush(series: List<CalendarSeries>): JsonElement =
     pushJson.encodeToJsonElement(ListSerializer(CalendarSeries.serializer()), series)
 
 internal object CalendarSync {
+    private val pullJson = Json { ignoreUnknownKeys = true }
+
     suspend fun pull(profileId: Int, since: String?): List<CalendarRemoteSeries> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            if (since != null) put("p_since", since)
-        }
-        return SupabaseProvider.client.postgrest.rpc("sync_pull_calendar_series", params)
-            .decodeList<CalendarRemoteSeries>()
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        val row = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_CALENDAR_SERIES,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.limit(1),
+            ),
+        ).firstOrNull() ?: return emptyList()
+        val seriesStr = row["seriesJson"]?.jsonPrimitive?.content ?: return emptyList()
+        return runCatching {
+            pullJson.decodeFromString<List<CalendarRemoteSeries>>(seriesStr)
+        }.getOrDefault(emptyList())
     }
 
+    @OptIn(ExperimentalTime::class)
     suspend fun push(profileId: Int, series: List<CalendarSeries>) {
-        series.chunked(CALENDAR_PUSH_BATCH_SIZE).forEach { batch ->
-            val params = buildJsonObject {
-                put("p_series", encodeCalendarPush(batch))
-                put("p_profile_id", profileId)
-            }
-            SupabaseProvider.client.postgrest.rpc("sync_push_calendar_series", params)
+        val userId = AuthRepository.state.value.userId ?: return
+        val now = Clock.System.now().toString()
+        val remoteSeries = series.map { item ->
+            CalendarRemoteSeries(
+                contentId = item.contentId,
+                contentType = item.contentType,
+                name = item.name,
+                poster = item.poster,
+                background = item.background,
+                logo = item.logo,
+                episodes = item.episodes,
+                fetchedAt = item.fetchedAt,
+                nextRefreshAt = item.nextRefreshAt,
+                updatedAt = now,
+            )
         }
+        val data = buildJsonObject {
+            put("userId", userId)
+            put("profileId", profileId)
+            put("seriesJson", pushJson.encodeToString(remoteSeries))
+            put("updatedAt", now)
+        }
+        AppwriteClient.upsertProfileRow(
+            tableId = AppwriteConfig.TABLE_CALENDAR_SERIES,
+            userId = userId,
+            profileId = profileId,
+            data = data,
+        )
     }
 }

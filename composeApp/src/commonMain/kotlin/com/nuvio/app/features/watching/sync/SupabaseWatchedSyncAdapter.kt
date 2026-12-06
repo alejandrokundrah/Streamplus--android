@@ -1,17 +1,22 @@
 package com.nuvio.app.features.watching.sync
 
-import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.core.sync.putSyncOriginClientId
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.watched.WatchedItem
 import com.nuvio.app.features.watched.normalizeWatchedMarkedAtEpochMs
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 object SupabaseWatchedSyncAdapter : WatchedSyncAdapter {
     private val json = Json {
@@ -19,13 +24,21 @@ object SupabaseWatchedSyncAdapter : WatchedSyncAdapter {
         encodeDefaults = true
     }
 
+    private fun watchedItemKey(contentId: String, season: Int?, episode: Int?): String =
+        "$contentId:${season ?: -1}:${episode ?: -1}".take(256)
+
     override suspend fun getDeltaCursor(profileId: Int): Long {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-        }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_get_watched_items_delta_cursor", params)
-            .decodeAs<Long>()
+        val userId = AuthRepository.state.value.userId ?: return 0L
+        val row = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_WATCHED_ITEMS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.orderDesc("updatedAt"),
+                AppwriteQuery.limit(1),
+            ),
+        ).firstOrNull() ?: return 0L
+        return row["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
     }
 
     override suspend fun pullDelta(
@@ -33,22 +46,29 @@ object SupabaseWatchedSyncAdapter : WatchedSyncAdapter {
         sinceEventId: Long,
         limit: Int,
     ): List<WatchedDeltaEvent> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_since_event_id", sinceEventId)
-            put("p_limit", limit)
-        }
-        val result = SupabaseProvider.client.postgrest.rpc("sync_pull_watched_items_delta", params)
-        return result.decodeList<WatchedDeltaSyncItem>().map { event ->
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        return AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_WATCHED_ITEMS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.greaterThan("updatedAt", sinceEventId),
+                AppwriteQuery.limit(limit),
+            ),
+        ).mapNotNull { row ->
+            val updatedAt = row["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            val payload = row["payloadJson"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val item = runCatching { json.decodeFromString<WatchedSyncItem>(payload) }.getOrNull()
+                ?: return@mapNotNull null
             WatchedDeltaEvent(
-                eventId = event.eventId,
-                operation = event.operation,
-                contentId = event.contentId,
-                contentType = event.contentType,
-                title = event.title,
-                season = event.season,
-                episode = event.episode,
-                watchedAt = event.watchedAt,
+                eventId = updatedAt,
+                operation = "upsert",
+                contentId = item.contentId,
+                contentType = item.contentType,
+                title = item.title,
+                season = item.season,
+                episode = item.episode,
+                watchedAt = item.watchedAt,
             )
         }
     }
@@ -57,21 +77,28 @@ object SupabaseWatchedSyncAdapter : WatchedSyncAdapter {
         profileId: Int,
         pageSize: Int,
     ): List<WatchedItem> {
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
         val serverItems = mutableListOf<WatchedSyncItem>()
-        var page = 1
+        var offset = 0
 
         while (true) {
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                put("p_page", page)
-                put("p_page_size", pageSize)
+            val rows = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_WATCHED_ITEMS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.limit(pageSize),
+                    AppwriteQuery.offset(offset),
+                ),
+            )
+            val pageItems = rows.mapNotNull { row ->
+                val payload = row["payloadJson"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                runCatching { json.decodeFromString<WatchedSyncItem>(payload) }.getOrNull()
             }
-            val result = SupabaseProvider.client.postgrest.rpc("sync_pull_watched_items", params)
-            val pageItems = result.decodeList<WatchedSyncItem>()
             serverItems += pageItems
 
-            if (pageItems.size < pageSize) break
-            page += 1
+            if (rows.size < pageSize) break
+            offset += pageSize
         }
 
         return serverItems.map { syncItem ->
@@ -86,12 +113,16 @@ object SupabaseWatchedSyncAdapter : WatchedSyncAdapter {
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     override suspend fun push(
         profileId: Int,
         items: Collection<WatchedItem>,
     ) {
-        val syncItems = items.map { item ->
-            WatchedSyncItem(
+        val userId = AuthRepository.state.value.userId ?: return
+        val now = Clock.System.now().toEpochMilliseconds()
+        for (item in items) {
+            val itemKey = watchedItemKey(item.id, item.season, item.episode)
+            val syncItem = WatchedSyncItem(
                 contentId = item.id,
                 contentType = item.type,
                 title = item.name,
@@ -99,32 +130,47 @@ object SupabaseWatchedSyncAdapter : WatchedSyncAdapter {
                 episode = item.episode,
                 watchedAt = normalizeWatchedMarkedAtEpochMs(item.markedAtEpochMs),
             )
+            val data = buildJsonObject {
+                put("userId", userId)
+                put("profileId", profileId)
+                put("itemKey", itemKey)
+                put("payloadJson", json.encodeToString(syncItem))
+                put("updatedAt", now)
+            }
+            val existing = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_WATCHED_ITEMS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.equal("itemKey", itemKey),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val existingId = existing?.get("\$id")?.jsonPrimitive?.content
+            if (!existingId.isNullOrBlank()) {
+                AppwriteClient.updateRow(AppwriteConfig.TABLE_WATCHED_ITEMS, existingId, data)
+            } else {
+                AppwriteClient.createRow(AppwriteConfig.TABLE_WATCHED_ITEMS, data, userId)
+            }
         }
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_items", json.encodeToJsonElement(syncItems))
-            putSyncOriginClientId()
-        }
-        SupabaseProvider.client.postgrest.rpc("sync_push_watched_items", params)
     }
 
     override suspend fun delete(
         profileId: Int,
         items: Collection<WatchedItem>,
     ) {
-        val keys = items.map { item ->
-            WatchedDeleteKey(
-                contentId = item.id,
-                season = item.season,
-                episode = item.episode,
+        val userId = AuthRepository.state.value.userId ?: return
+        for (item in items) {
+            val itemKey = watchedItemKey(item.id, item.season, item.episode)
+            AppwriteClient.deleteMatchingRows(
+                tableId = AppwriteConfig.TABLE_WATCHED_ITEMS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.equal("itemKey", itemKey),
+                ),
             )
         }
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_keys", json.encodeToJsonElement(keys))
-            putSyncOriginClientId()
-        }
-        SupabaseProvider.client.postgrest.rpc("sync_delete_watched_items", params)
     }
 }
 

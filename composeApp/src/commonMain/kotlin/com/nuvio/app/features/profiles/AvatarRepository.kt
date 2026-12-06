@@ -2,13 +2,9 @@ package com.nuvio.app.features.profiles
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.network.ServerConfigurationRepository
-import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.features.membership.CosmeticEntitlement
 import com.nuvio.app.features.membership.MemberAccessRepository
 import com.nuvio.app.features.membership.MemberAssetStorage
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
-import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,14 +78,7 @@ object AvatarRepository {
         normalizedAvatarUrl(profile.avatarUrl)?.let { url -> return url.takeIf { it.startsWith(storage) } }
         val avatar = profile.avatarId?.let { id -> avatars.value.firstOrNull { it.id == id } } ?: return null
         if (!avatar.memberOnly) return avatar.storagePath.takeIf { it.isNotBlank() }?.let(::avatarStorageUrl)
-        return try {
-            SupabaseProvider.client.storage[MemberAvatarBucket].createSignedUrl(avatar.storagePath, 1.days)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            log.w(error) { "Unable to share supporter avatar ${avatar.id}" }
-            null
-        }
+        return null
     }
 
     suspend fun fetchAvatars() {
@@ -161,67 +150,19 @@ object AvatarRepository {
     }
 
     private suspend fun fetchStandardCatalog() {
-        if (standardFetchInFlight) return
-        standardFetchInFlight = true
-        try {
-            val result = SupabaseProvider.client.postgrest.rpc("get_avatar_catalog")
-            val items = result.decodeList<AvatarCatalogItem>()
-            standardCatalog = items.filter { it.isActive }.sortedWith(
-                compareBy({ it.category }, { it.sortOrder }),
-            )
-            standardLoaded = true
-            lastStandardRefresh = TimeSource.Monotonic.markNow()
-            publishCatalog()
-            saveCachedCatalog()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            log.e(error) { "Failed to fetch avatar catalog" }
-        } finally {
-            standardFetchInFlight = false
-        }
+        standardLoaded = true
+        lastStandardRefresh = TimeSource.Monotonic.markNow()
+        publishCatalog()
     }
 
     private suspend fun fetchMemberCatalog() {
-        if (memberFetchInFlight) return
-        memberFetchInFlight = true
-        try {
-            val remote = SupabaseProvider.client.postgrest
-                .rpc("get_member_profile_avatar_catalog")
-                .decodeList<MemberAvatarCatalogItem>()
-            lastMemberRefresh = TimeSource.Monotonic.markNow()
-            memberCatalogMetadata = remote
-            saveCachedCatalog()
-            memberCatalog = coroutineScope {
-                remote.map { item ->
-                    async { loadMemberAvatar(item) }
-                }.awaitAll().filterNotNull()
-            }.sortedWith(compareBy({ it.category }, { it.sortOrder }))
-            publishCatalog()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            log.w(error) { "Unable to load supporter avatar catalog" }
-        } finally {
-            memberFetchInFlight = false
-        }
+        lastMemberRefresh = TimeSource.Monotonic.markNow()
+        publishCatalog()
     }
 
     private suspend fun loadMemberAvatar(item: MemberAvatarCatalogItem): AvatarCatalogItem? {
-        return try {
-            val cacheKey = memberAvatarCacheKey(item)
-            val localImageUrl = MemberAssetStorage.loadProfileAvatar(cacheKey)
-                ?: SupabaseProvider.client.storage[MemberAvatarBucket]
-                    .downloadAuthenticated(item.storagePath)
-                    .let { bytes -> MemberAssetStorage.saveProfileAvatar(cacheKey, bytes) }
-                ?: return null
-            item.toAvatarCatalogItem(localImageUrl)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            log.w(error) { "Unable to load supporter avatar ${item.id}" }
-            null
-        }
+        val localImageUrl = MemberAssetStorage.loadProfileAvatar(memberAvatarCacheKey(item)) ?: return null
+        return item.toAvatarCatalogItem(localImageUrl)
     }
 
     private fun loadCachedMemberAvatar(item: MemberAvatarCatalogItem): AvatarCatalogItem? {

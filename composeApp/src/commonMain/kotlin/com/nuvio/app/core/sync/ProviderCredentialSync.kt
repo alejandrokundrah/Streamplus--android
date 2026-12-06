@@ -3,7 +3,10 @@ package com.nuvio.app.core.sync
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.debrid.DebridProviders
 import com.nuvio.app.features.debrid.DebridSettings
 import com.nuvio.app.features.debrid.DebridSettingsRepository
@@ -14,8 +17,13 @@ import com.nuvio.app.features.player.PlayerSettingsUiState
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tmdb.TmdbSettings
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
@@ -120,34 +128,60 @@ object ProviderCredentialSync {
         }
     }
 
+    @OptIn(ExperimentalTime::class)
     private suspend fun pushSnapshot(snapshot: ProviderCredentialSnapshot) {
-        SupabaseProvider.client.postgrest.rpc(
-            function = "sync_push_provider_credentials",
-            parameters = credentialParams(snapshot),
-        )
+        val userId = AuthRepository.state.value.userId ?: return
+        val existingByProvider = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_PROVIDER_CREDENTIALS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", snapshot.profileId),
+                AppwriteQuery.limit(100),
+            ),
+        ).mapNotNull { row ->
+            val providerId = row["providerId"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val rowId = row["\$id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            providerId to rowId
+        }.toMap()
+
+        val now = Clock.System.now().toString()
+        for (credential in snapshot.values) {
+            val data = buildJsonObject {
+                put("userId", userId)
+                put("profileId", snapshot.profileId)
+                put("providerId", credential.provider)
+                put("credentialsJson", credential.credentialJson().toString())
+                put("updatedAt", now)
+            }
+            val existingId = existingByProvider[credential.provider]
+            if (!existingId.isNullOrBlank()) {
+                AppwriteClient.updateRow(AppwriteConfig.TABLE_PROVIDER_CREDENTIALS, existingId, data)
+            } else {
+                AppwriteClient.createRow(AppwriteConfig.TABLE_PROVIDER_CREDENTIALS, data, userId)
+            }
+        }
         log.d { "Pushed ${snapshot.values.size} credentials for profile ${snapshot.profileId}" }
     }
 
     private suspend fun pullRows(profileId: Int): List<SupabaseProviderCredential> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        return AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_PROVIDER_CREDENTIALS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.limit(100),
+            ),
+        ).mapNotNull { row ->
+            val providerId = row["providerId"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val credStr = row["credentialsJson"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val credObj = runCatching { Json.parseToJsonElement(credStr).jsonObject }.getOrNull()
+                ?: return@mapNotNull null
+            SupabaseProviderCredential(
+                provider = providerId,
+                credentialJson = credObj,
+            )
         }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_pull_provider_credentials", params)
-            .decodeList()
-    }
-
-    private fun credentialParams(snapshot: ProviderCredentialSnapshot) = buildJsonObject {
-        put("p_profile_id", snapshot.profileId)
-        put("p_credentials", buildJsonArray {
-            snapshot.values.forEach { credential ->
-                add(buildJsonObject {
-                    put("provider", credential.provider)
-                    put("credential_json", credential.credentialJson())
-                })
-            }
-        })
-        putSyncOriginClientId()
     }
 
     private fun observeCredentialSnapshots() = combine(

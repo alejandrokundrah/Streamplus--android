@@ -1,17 +1,22 @@
 package com.nuvio.app.features.watching.sync
 
-import com.nuvio.app.core.network.SupabaseProvider
-import com.nuvio.app.core.sync.putSyncOriginClientId
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 import com.nuvio.app.features.watchprogress.resolvedProgressKey
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 
 object SupabaseProgressSyncAdapter : ProgressSyncAdapter {
     private val json = Json {
@@ -20,12 +25,17 @@ object SupabaseProgressSyncAdapter : ProgressSyncAdapter {
     }
 
     override suspend fun getDeltaCursor(profileId: Int): Long {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-        }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_get_watch_progress_delta_cursor", params)
-            .decodeAs<Long>()
+        val userId = AuthRepository.state.value.userId ?: return 0L
+        val row = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_WATCH_PROGRESS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.orderDesc("updatedAt"),
+                AppwriteQuery.limit(1),
+            ),
+        ).firstOrNull() ?: return 0L
+        return row["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
     }
 
     override suspend fun pullDelta(
@@ -33,47 +43,23 @@ object SupabaseProgressSyncAdapter : ProgressSyncAdapter {
         sinceEventId: Long,
         limit: Int,
     ): List<ProgressDeltaEvent> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_since_event_id", sinceEventId)
-            put("p_limit", limit)
-        }
-        val result = SupabaseProvider.client.postgrest.rpc("sync_pull_watch_progress_delta", params)
-        return result.decodeList<WatchProgressDeltaSyncEntry>().map { event ->
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        return AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_WATCH_PROGRESS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.greaterThan("updatedAt", sinceEventId),
+                AppwriteQuery.limit(limit),
+            ),
+        ).mapNotNull { row ->
+            val updatedAt = row["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            val payload = row["payloadJson"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val entry = runCatching { json.decodeFromString<WatchProgressSyncEntry>(payload) }.getOrNull()
+                ?: return@mapNotNull null
             ProgressDeltaEvent(
-                eventId = event.eventId,
-                operation = event.operation,
-                progressKey = event.progressKey,
-                contentId = event.contentId,
-                contentType = event.contentType,
-                videoId = event.videoId,
-                season = event.season,
-                episode = event.episode,
-                position = event.position,
-                duration = event.duration,
-                lastWatched = event.lastWatched,
-            )
-        }
-    }
-
-    override suspend fun pull(
-        profileId: Int,
-        sinceLastWatched: Long?,
-        limit: Int?,
-    ): List<ProgressSyncRecord> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            if (sinceLastWatched != null) {
-                put("p_since_last_watched", sinceLastWatched)
-            }
-            if (limit != null) {
-                put("p_limit", limit)
-            }
-        }
-        val result = SupabaseProvider.client.postgrest.rpc("sync_pull_watch_progress", params)
-        val serverEntries = result.decodeList<WatchProgressSyncEntry>()
-        return serverEntries.map { entry ->
-            ProgressSyncRecord(
+                eventId = updatedAt,
+                operation = "upsert",
                 progressKey = entry.progressKey,
                 contentId = entry.contentId,
                 contentType = entry.contentType,
@@ -87,12 +73,57 @@ object SupabaseProgressSyncAdapter : ProgressSyncAdapter {
         }
     }
 
+    override suspend fun pull(
+        profileId: Int,
+        sinceLastWatched: Long?,
+        limit: Int?,
+    ): List<ProgressSyncRecord> {
+        val userId = AuthRepository.state.value.userId ?: return emptyList()
+        val pageLimit = limit ?: 100
+        val results = mutableListOf<ProgressSyncRecord>()
+        var offset = 0
+        while (true) {
+            val queries = buildList {
+                add(AppwriteQuery.equal("userId", userId))
+                add(AppwriteQuery.equal("profileId", profileId))
+                if (sinceLastWatched != null) {
+                    add(AppwriteQuery.greaterThan("updatedAt", sinceLastWatched))
+                }
+                add(AppwriteQuery.limit(pageLimit))
+                add(AppwriteQuery.offset(offset))
+            }
+            val rows = AppwriteClient.listRows(AppwriteConfig.TABLE_WATCH_PROGRESS, queries)
+            for (row in rows) {
+                val payload = row["payloadJson"]?.jsonPrimitive?.content ?: continue
+                val entry = runCatching { json.decodeFromString<WatchProgressSyncEntry>(payload) }.getOrNull() ?: continue
+                results += ProgressSyncRecord(
+                    progressKey = entry.progressKey,
+                    contentId = entry.contentId,
+                    contentType = entry.contentType,
+                    videoId = entry.videoId,
+                    season = entry.season,
+                    episode = entry.episode,
+                    position = entry.position,
+                    duration = entry.duration,
+                    lastWatched = entry.lastWatched,
+                )
+            }
+            if (rows.size < pageLimit || limit != null) break
+            offset += pageLimit
+        }
+        return results
+    }
+
+    @OptIn(ExperimentalTime::class)
     override suspend fun push(
         profileId: Int,
         entries: Collection<WatchProgressEntry>,
     ) {
-        val syncEntries = entries.map { entry ->
-            WatchProgressSyncEntry(
+        val userId = AuthRepository.state.value.userId ?: return
+        val now = Clock.System.now().toEpochMilliseconds()
+        for (entry in entries) {
+            val progressKey = entry.resolvedProgressKey().take(256)
+            val syncEntry = WatchProgressSyncEntry(
                 contentId = entry.parentMetaId,
                 contentType = entry.contentType,
                 videoId = entry.videoId,
@@ -101,28 +132,49 @@ object SupabaseProgressSyncAdapter : ProgressSyncAdapter {
                 position = entry.lastPositionMs,
                 duration = entry.durationMs,
                 lastWatched = entry.lastUpdatedEpochMs,
-                progressKey = entry.resolvedProgressKey(),
+                progressKey = progressKey,
             )
+            val data = buildJsonObject {
+                put("userId", userId)
+                put("profileId", profileId)
+                put("progressKey", progressKey)
+                put("payloadJson", json.encodeToString(syncEntry))
+                put("updatedAt", maxOf(now, entry.lastUpdatedEpochMs))
+            }
+            val existing = AppwriteClient.listRows(
+                tableId = AppwriteConfig.TABLE_WATCH_PROGRESS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.equal("progressKey", progressKey),
+                    AppwriteQuery.limit(1),
+                ),
+            ).firstOrNull()
+            val existingId = existing?.get("\$id")?.jsonPrimitive?.content
+            if (!existingId.isNullOrBlank()) {
+                AppwriteClient.updateRow(AppwriteConfig.TABLE_WATCH_PROGRESS, existingId, data)
+            } else {
+                AppwriteClient.createRow(AppwriteConfig.TABLE_WATCH_PROGRESS, data, userId)
+            }
         }
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_entries", json.encodeToJsonElement(syncEntries))
-            putSyncOriginClientId()
-        }
-        SupabaseProvider.client.postgrest.rpc("sync_push_watch_progress", params)
     }
 
     override suspend fun delete(
         profileId: Int,
         entries: Collection<WatchProgressEntry>,
     ) {
-        val progressKeys = entries.map { entry -> entry.resolvedProgressKey() }
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_keys", json.encodeToJsonElement(progressKeys))
-            putSyncOriginClientId()
+        val userId = AuthRepository.state.value.userId ?: return
+        for (entry in entries) {
+            val progressKey = entry.resolvedProgressKey().take(256)
+            AppwriteClient.deleteMatchingRows(
+                tableId = AppwriteConfig.TABLE_WATCH_PROGRESS,
+                queries = listOf(
+                    AppwriteQuery.equal("userId", userId),
+                    AppwriteQuery.equal("profileId", profileId),
+                    AppwriteQuery.equal("progressKey", progressKey),
+                ),
+            )
         }
-        SupabaseProvider.client.postgrest.rpc("sync_delete_watch_progress", params)
     }
 
 }

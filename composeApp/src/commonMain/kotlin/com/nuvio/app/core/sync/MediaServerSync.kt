@@ -3,7 +3,10 @@ package com.nuvio.app.core.sync
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.auth.userId
+import com.nuvio.app.core.network.AppwriteClient
+import com.nuvio.app.core.network.AppwriteConfig
+import com.nuvio.app.core.network.AppwriteQuery
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.servers.RefusedServerTypes
 import com.nuvio.app.features.servers.ServerRepository
@@ -11,8 +14,10 @@ import com.nuvio.app.features.servers.ServerSyncSnapshot
 import com.nuvio.app.features.servers.SyncedServer
 import com.nuvio.app.features.servers.mergeSyncedServers
 import com.nuvio.app.features.servers.toSyncPayload
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,23 +109,36 @@ object MediaServerSync {
     }
 
     private suspend fun pull(profileId: Int): List<SyncedServer>? {
-        val params = buildJsonObject { put("p_profile_id", profileId) }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_pull_media_servers", params)
-            .decodeList<SupabaseMediaServers>()
-            .firstOrNull()
-            ?.servers
+        val userId = AuthRepository.state.value.userId ?: return null
+        val row = AppwriteClient.listRows(
+            tableId = AppwriteConfig.TABLE_MEDIA_SERVERS,
+            queries = listOf(
+                AppwriteQuery.equal("userId", userId),
+                AppwriteQuery.equal("profileId", profileId),
+                AppwriteQuery.limit(1),
+            ),
+        ).firstOrNull() ?: return null
+        val serversStr = row["serversJson"]?.jsonPrimitive?.content ?: return null
+        return runCatching {
+            Json { ignoreUnknownKeys = true }.decodeFromString<List<SyncedServer>>(serversStr)
+        }.getOrNull()
     }
 
+    @OptIn(ExperimentalTime::class)
     private suspend fun push(snapshot: ServerSyncSnapshot) {
+        val userId = AuthRepository.state.value.userId ?: return
         val uploaded = refusedTypes.upload(snapshot) { allowed ->
-            SupabaseProvider.client.postgrest.rpc(
-                function = "sync_push_media_servers",
-                parameters = buildJsonObject {
-                    put("p_profile_id", allowed.profileId)
-                    put("p_servers", allowed.servers.toSyncPayload())
-                    putSyncOriginClientId()
-                },
+            val data = buildJsonObject {
+                put("userId", userId)
+                put("profileId", allowed.profileId)
+                put("serversJson", allowed.servers.toSyncPayload().toString())
+                put("updatedAt", Clock.System.now().toString())
+            }
+            AppwriteClient.upsertProfileRow(
+                tableId = AppwriteConfig.TABLE_MEDIA_SERVERS,
+                userId = userId,
+                profileId = allowed.profileId,
+                data = data,
             )
         }
         ServerRepository.markPushed(uploaded)
