@@ -236,3 +236,31 @@ internal fun SpAddCard(
         )
     }
 }
+
+/** Gives the Material components inside the Stream+ look: black background, Outfit font, white accents. */
+@Composable
+internal fun SpTheme(content: @Composable () -> Unit) {
+    val family = spFontFamily()
+    val base = androidx.compose.material3.MaterialTheme.typography
+    val typography = base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = family),
+        headlineLarge = base.headlineLarge.copy(fontFamily = family),
+        titleLarge = base.titleLarge.copy(fontFamily = family),
+        titleMedium = base.titleMedium.copy(fontFamily = family),
+        bodyLarge = base.bodyLarge.copy(fontFamily = family),
+        bodyMedium = base.bodyMedium.copy(fontFamily = family),
+        bodySmall = base.bodySmall.copy(fontFamily = family),
+        labelLarge = base.labelLarge.copy(fontFamily = family),
+    )
+    val colors = androidx.compose.material3.MaterialTheme.colorScheme.copy(
+        background = SpColors.Background,
+        surface = SpColors.Surface,
+        surfaceVariant = SpColors.SurfaceRaised,
+        onSurface = SpColors.TextPrimary,
+        onSurfaceVariant = SpColors.TextMuted,
+        primary = SpColors.TextPrimary,
+        onPrimary = SpColors.Background,
+        outlineVariant = SpColors.Dashed,
+    )
+    androidx.compose.material3.MaterialTheme(colorScheme = colors, typography = typography, content = content)
+}
