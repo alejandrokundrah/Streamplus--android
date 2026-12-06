@@ -136,6 +136,7 @@ fun ProfileEditScreen(
                 }.onSuccess { url ->
                     avatarUrl = url
                     selectedAvatarId = null
+                    NuvioToastController.show("Photo uploaded. Tap Save to keep it.")
                 }.onFailure { error ->
                     NuvioToastController.show(error.message ?: "Avatar upload failed")
                 }

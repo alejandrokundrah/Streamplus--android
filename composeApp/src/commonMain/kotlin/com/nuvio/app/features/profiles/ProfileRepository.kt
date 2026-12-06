@@ -144,7 +144,10 @@ object ProfileRepository {
             val profiles = rows.mapNotNull { row ->
                 val payloadStr = row["payloadJson"]?.jsonPrimitive?.content
                 if (!payloadStr.isNullOrBlank()) {
+                    // The pinHash column is the source of truth; the saved payload can hold a stale pinEnabled flag.
+                    val hasPin = !row["pinHash"]?.jsonPrimitive?.content.isNullOrBlank()
                     runCatching { json.decodeFromString<NuvioProfile>(payloadStr) }.getOrNull()
+                        ?.copy(pinEnabled = hasPin)
                 } else {
                     val profileIdx = row["profileId"]?.jsonPrimitive?.content?.toIntOrNull() ?: return@mapNotNull null
                     val name = row["name"]?.jsonPrimitive?.content ?: "Profile $profileIdx"
@@ -280,7 +283,7 @@ object ProfileRepository {
                     profileBackgroundUrl = payload.profileBackgroundUrl,
                     usesPrimaryAddons = payload.usesPrimaryAddons,
                     usesPrimaryPlugins = payload.usesPrimaryPlugins,
-                    pinEnabled = !existingPinHash.isNullOrBlank() || existingLocal?.pinEnabled == true,
+                    pinEnabled = !existingPinHash.isNullOrBlank(),
                     updatedAt = now,
                 )
                 val data = buildJsonObject {
