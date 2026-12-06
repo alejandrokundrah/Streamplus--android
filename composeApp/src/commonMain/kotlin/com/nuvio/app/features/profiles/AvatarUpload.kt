@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import com.nuvio.app.core.appwrite.AppwriteClient
 import com.nuvio.app.core.appwrite.AppwriteConfig
 import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.userId
 
 /** An image the user picked, already shrunk to avatar size (animated GIFs are kept as-is). */
 class PickedImage(val bytes: ByteArray, val mimeType: String, val fileName: String)
