@@ -1,9 +1,9 @@
 package com.nuvio.app.core.sync
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.appwrite.AppwriteUserData
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.features.debrid.DebridProviders
 import com.nuvio.app.features.debrid.DebridSettings
 import com.nuvio.app.features.debrid.DebridSettingsRepository
@@ -14,8 +14,6 @@ import com.nuvio.app.features.player.PlayerSettingsUiState
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.tmdb.TmdbSettings
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
@@ -121,33 +119,27 @@ object ProviderCredentialSync {
     }
 
     private suspend fun pushSnapshot(snapshot: ProviderCredentialSnapshot) {
-        SupabaseProvider.client.postgrest.rpc(
-            function = "sync_push_provider_credentials",
-            parameters = credentialParams(snapshot),
-        )
+        AppwriteUserData.writeJson("credentials_${snapshot.profileId}", credentialArray(snapshot))
         log.d { "Pushed ${snapshot.values.size} credentials for profile ${snapshot.profileId}" }
     }
 
     private suspend fun pullRows(profileId: Int): List<SupabaseProviderCredential> {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-        }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_pull_provider_credentials", params)
-            .decodeList()
+        val element = AppwriteUserData.readJson("credentials_$profileId") ?: return emptyList()
+        return runCatching {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromJsonElement(
+                kotlinx.serialization.builtins.ListSerializer(SupabaseProviderCredential.serializer()),
+                element,
+            )
+        }.getOrDefault(emptyList())
     }
 
-    private fun credentialParams(snapshot: ProviderCredentialSnapshot) = buildJsonObject {
-        put("p_profile_id", snapshot.profileId)
-        put("p_credentials", buildJsonArray {
-            snapshot.values.forEach { credential ->
-                add(buildJsonObject {
-                    put("provider", credential.provider)
-                    put("credential_json", credential.credentialJson())
-                })
-            }
-        })
-        putSyncOriginClientId()
+    private fun credentialArray(snapshot: ProviderCredentialSnapshot) = buildJsonArray {
+        snapshot.values.forEach { credential ->
+            add(buildJsonObject {
+                put("provider", credential.provider)
+                put("credential_json", credential.credentialJson())
+            })
+        }
     }
 
     private fun observeCredentialSnapshots() = combine(

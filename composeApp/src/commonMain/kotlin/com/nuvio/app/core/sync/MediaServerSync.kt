@@ -1,9 +1,9 @@
 package com.nuvio.app.core.sync
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.appwrite.AppwriteUserData
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.servers.RefusedServerTypes
 import com.nuvio.app.features.servers.ServerRepository
@@ -11,8 +11,6 @@ import com.nuvio.app.features.servers.ServerSyncSnapshot
 import com.nuvio.app.features.servers.SyncedServer
 import com.nuvio.app.features.servers.mergeSyncedServers
 import com.nuvio.app.features.servers.toSyncPayload
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,24 +102,18 @@ object MediaServerSync {
     }
 
     private suspend fun pull(profileId: Int): List<SyncedServer>? {
-        val params = buildJsonObject { put("p_profile_id", profileId) }
-        return SupabaseProvider.client.postgrest
-            .rpc("sync_pull_media_servers", params)
-            .decodeList<SupabaseMediaServers>()
-            .firstOrNull()
-            ?.servers
+        val element = AppwriteUserData.readJson("mediaservers_$profileId") ?: return null
+        return runCatching {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromJsonElement(
+                kotlinx.serialization.builtins.ListSerializer(SyncedServer.serializer()),
+                element,
+            )
+        }.getOrNull()
     }
 
     private suspend fun push(snapshot: ServerSyncSnapshot) {
         val uploaded = refusedTypes.upload(snapshot) { allowed ->
-            SupabaseProvider.client.postgrest.rpc(
-                function = "sync_push_media_servers",
-                parameters = buildJsonObject {
-                    put("p_profile_id", allowed.profileId)
-                    put("p_servers", allowed.servers.toSyncPayload())
-                    putSyncOriginClientId()
-                },
-            )
+            AppwriteUserData.writeJson("mediaservers_${allowed.profileId}", allowed.servers.toSyncPayload())
         }
         ServerRepository.markPushed(uploaded)
         if (uploaded.servers.size < snapshot.servers.size) {

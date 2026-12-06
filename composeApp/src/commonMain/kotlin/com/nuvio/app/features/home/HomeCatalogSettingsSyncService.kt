@@ -1,14 +1,12 @@
 package com.nuvio.app.features.home
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.appwrite.AppwriteUserData
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
-import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.core.sync.HOME_CATALOG_SHARED_SYNC_PLATFORM
 import com.nuvio.app.core.sync.putSyncOriginClientId
 import com.nuvio.app.features.profiles.ProfileRepository
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -151,6 +149,63 @@ object HomeCatalogSettingsSyncService {
             val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
             val jsonElement = mergedSharedPayloadJson(token, payload)
 
+            AppwriteUserData.writeJson("homecatalog_${token.profileId}_$HOME_CATALOG_SHARED_SYNC_PLATFORM", jsonElement)
+            cachedSharedSettings = CachedSharedSettings(
+                token = pullToken,
+                settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { },
+            )
+            val remotePayload = remoteBlob?.let { blob ->
+                decodePayloadPreservingLocalDefaults(blob.settingsJson, localPayload)
+            }
+
+            if (remoteBlob == null) {
+                log.i { "pullFromServer — no remote home catalog settings found; preserving local" }
+                markInitialPullComplete(pullToken)
+                return
+            }
+
+            if (remotePayload == null) {
+                log.w { "pullFromServer — failed to parse remote home catalog settings" }
+                markInitialPullComplete(pullToken)
+                return
+            }
+
+            if (remotePayload.items.isEmpty()) {
+                log.i { "pullFromServer — remote has empty items, preserving local catalog order" }
+                applyRemotePayload(remotePayload)
+                markInitialPullComplete(pullToken)
+                return
+            }
+
+            applyRemotePayload(remotePayload)
+            log.i { "pullFromServer — applied ${remotePayload.items.size} items from remote" }
+            markInitialPullComplete(pullToken)
+        }.onFailure { e ->
+            isSyncingFromRemote = false
+            log.e(e) { "pullFromServer — FAILED" }
+        }
+    }
+
+    fun triggerPush() {
+        val requestedToken = currentPullToken()
+        if (requestedToken == null || !hasCompletedInitialPull(requestedToken)) {
+            log.d { "triggerPush — skipped before initial home catalog pull completed" }
+            return
+        }
+        pushJob?.cancel()
+        pushJob = scope.launch {
+            delay(500)
+            if (isSyncingFromRemote) return@launch
+            if (currentPullToken() != requestedToken) return@launch
+            pushToRemote(requestedToken)
+        }
+    }
+
+    private suspend fun pushToRemote(token: PullToken) {
+        runCatching {
+            val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
+            val jsonElement = mergedSharedPayloadJson(token, payload)
+
             val params = buildJsonObject {
                 put("p_profile_id", token.profileId)
                 put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
@@ -195,12 +250,9 @@ object HomeCatalogSettingsSyncService {
     private suspend fun fetchRemoteBlob(
         profileId: Int,
     ): SupabaseHomeCatalogSettingsBlob? {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
-        }
-        val result = SupabaseProvider.client.postgrest.rpc("sync_pull_home_catalog_settings", params)
-        return result.decodeList<SupabaseHomeCatalogSettingsBlob>().firstOrNull()
+        val settings = AppwriteUserData.readJson("homecatalog_${profileId}_$HOME_CATALOG_SHARED_SYNC_PLATFORM") as? JsonObject
+            ?: return null
+        return SupabaseHomeCatalogSettingsBlob(profileId = profileId, settingsJson = settings)
     }
 
     private fun decodePayloadPreservingLocalDefaults(

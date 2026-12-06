@@ -16,6 +16,14 @@ import kotlinx.serialization.json.put
  * the feature that writes it; the document is readable and writable only by that user.
  */
 internal object AppwriteUserData {
+    private val jsonCodec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+    suspend fun readJson(kind: String): kotlinx.serialization.json.JsonElement? =
+        read(kind)?.let { runCatching { jsonCodec.parseToJsonElement(it.payload) }.getOrNull() }
+
+    suspend fun writeJson(kind: String, element: kotlinx.serialization.json.JsonElement) =
+        write(kind, element.toString())
+
     data class Entry(val payload: String, val updatedAt: String)
 
     private fun documentId(userId: String, kind: String) = "${userId}_$kind"
