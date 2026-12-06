@@ -524,6 +524,9 @@ private fun ProfileIdentityCard(
                             contentDescription = name,
                             modifier = Modifier.size(120.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop,
+                            onError = {
+                                NuvioToastController.show("That link isn't a picture. Use a direct image link (ends in .jpg or .png) or tap Upload image.")
+                            },
                         )
                     } else if (selectedAvatar != null) {
                         AsyncImage(
