@@ -3,6 +3,19 @@ package com.nuvio.app.features.profiles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.sp
+import com.nuvio.app.features.streamplus.SpCircleButton
+import com.nuvio.app.features.streamplus.SpColors
+import com.nuvio.app.features.streamplus.SpText
+import com.nuvio.app.features.streamplus.SpTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,9 +57,7 @@ import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
 import com.nuvio.app.core.ui.NuvioScreen
-import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.NuvioStatusModal
-import com.nuvio.app.core.ui.NuvioSurfaceCard
 import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.features.membership.CosmeticEntitlement
 import com.nuvio.app.features.membership.MemberAccessRepository
@@ -112,16 +123,66 @@ fun ProfileEditScreen(
         parseHexColor(visibleAvatarItem?.bgColor ?: fallbackColorHex)
     }
 
-    NuvioScreen(modifier = modifier) {
+    val saveEnabled = name.isNotBlank() && !avatarUrlIsInvalid && !isSaving
+    val saveProfile: () -> Unit = {
+        isSaving = true
+        scope.launch {
+            val avatarColorHex = visibleAvatarItem?.bgColor ?: fallbackColorHex
+            if (isNew) {
+                ProfileRepository.createProfile(
+                    name = name,
+                    avatarColorHex = avatarColorHex,
+                    avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
+                    avatarUrl = customAvatarUrl,
+                    usesPrimaryAddons = usesPrimaryAddons,
+                )
+            } else {
+                ProfileRepository.updateProfile(
+                    profileIndex = currentProfile!!.profileIndex,
+                    name = name,
+                    avatarColorHex = avatarColorHex,
+                    avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
+                    avatarUrl = customAvatarUrl,
+                    profileBackgroundId = selectedBackgroundId,
+                    profileBackgroundUrl = selectedBackgroundUrl,
+                    usesPrimaryAddons = usesPrimaryAddons,
+                )
+            }
+            isSaving = false
+            onSaved()
+        }
+    }
+
+    SpTheme {
+    Column(modifier = modifier.fillMaxSize().background(SpColors.Background)) {
+    NuvioScreen(
+        modifier = Modifier.weight(1f),
+        containerColor = SpColors.Background,
+    ) {
         stickyHeader {
-            NuvioScreenHeader(
-                title = if (isNew) {
-                    stringResource(Res.string.profile_edit_add_title)
-                } else {
-                    stringResource(Res.string.profile_edit_edit_title)
-                },
-                onBack = onBack,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SpColors.Background)
+                    .padding(bottom = 8.dp),
+            ) {
+                SpCircleButton(
+                    icon = Icons.Rounded.ArrowBackIosNew,
+                    contentDescription = stringResource(Res.string.sp_back),
+                    onClick = onBack,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
+                SpText(
+                    text = if (isNew) {
+                        stringResource(Res.string.profile_edit_add_title)
+                    } else {
+                        stringResource(Res.string.profile_edit_edit_title)
+                    },
+                    size = 26.sp,
+                    weight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 64.dp),
+                )
+            }
         }
 
         item {
@@ -140,7 +201,7 @@ fun ProfileEditScreen(
         }
 
         item {
-            NuvioSurfaceCard {
+            SpCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = stringResource(Res.string.profile_custom_avatar_url),
@@ -175,7 +236,7 @@ fun ProfileEditScreen(
 
         if (canChooseBackground) {
             item {
-                NuvioSurfaceCard {
+                SpCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
                             text = stringResource(Res.string.profile_choose_background),
@@ -204,7 +265,7 @@ fun ProfileEditScreen(
         }
 
         item {
-            NuvioSurfaceCard {
+            SpCard {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
                         text = stringResource(Res.string.profile_choose_avatar),
@@ -236,7 +297,7 @@ fun ProfileEditScreen(
 
         if (!isNew) {
             item {
-                NuvioSurfaceCard {
+                SpCard {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
                             text = stringResource(Res.string.profile_security),
@@ -268,48 +329,6 @@ fun ProfileEditScreen(
             }
         }
 
-        item {
-            Spacer(modifier = Modifier.height(8.dp))
-            NuvioPrimaryButton(
-                text = if (isSaving) {
-                    stringResource(Res.string.profile_saving)
-                } else if (isNew) {
-                    stringResource(Res.string.profile_create_profile)
-                } else {
-                    stringResource(Res.string.collections_editor_save_changes)
-                },
-                enabled = name.isNotBlank() && !avatarUrlIsInvalid && !isSaving,
-                onClick = {
-                    isSaving = true
-                    scope.launch {
-                        val avatarColorHex = visibleAvatarItem?.bgColor ?: fallbackColorHex
-                        if (isNew) {
-                            ProfileRepository.createProfile(
-                                name = name,
-                                avatarColorHex = avatarColorHex,
-                                avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
-                                avatarUrl = customAvatarUrl,
-                                usesPrimaryAddons = usesPrimaryAddons,
-                            )
-                        } else {
-                            ProfileRepository.updateProfile(
-                                profileIndex = currentProfile!!.profileIndex,
-                                name = name,
-                                avatarColorHex = avatarColorHex,
-                                avatarId = if (customAvatarUrl == null) selectedAvatarId else null,
-                                avatarUrl = customAvatarUrl,
-                                profileBackgroundId = selectedBackgroundId,
-                                profileBackgroundUrl = selectedBackgroundUrl,
-                                usesPrimaryAddons = usesPrimaryAddons,
-                            )
-                        }
-                        isSaving = false
-                        onSaved()
-                    }
-                },
-            )
-        }
-
         if (!isNew && (currentProfile?.profileIndex ?: 0) > 1) {
             item {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -318,7 +337,7 @@ fun ProfileEditScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
                         contentColor = MaterialTheme.colorScheme.error,
@@ -332,6 +351,47 @@ fun ProfileEditScreen(
                 }
             }
         }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
+            .background(SpColors.Surface)
+            .padding(
+                start = 22.dp,
+                end = 22.dp,
+                top = 18.dp,
+                bottom = 18.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .height(60.dp)
+                .graphicsLayer { alpha = if (saveEnabled) 1f else 0.4f }
+                .clip(CircleShape)
+                .background(SpColors.TextPrimary)
+                .clickable(enabled = saveEnabled, onClick = saveProfile),
+            contentAlignment = Alignment.Center,
+        ) {
+            SpText(
+                text = if (isSaving) {
+                    stringResource(Res.string.profile_saving)
+                } else if (isNew) {
+                    stringResource(Res.string.profile_create_profile)
+                } else {
+                    stringResource(Res.string.collections_editor_save_changes)
+                },
+                size = 20.sp,
+                weight = FontWeight.Bold,
+                color = SpColors.Background,
+            )
+        }
+    }
+    }
     }
 
     NuvioStatusModal(
@@ -380,6 +440,17 @@ fun ProfileEditScreen(
 }
 
 @Composable
+private fun SpCard(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(SpColors.Surface)
+            .padding(20.dp),
+    ) { content() }
+}
+
+@Composable
 private fun ProfileIdentityCard(
     name: String,
     isNew: Boolean,
@@ -392,16 +463,16 @@ private fun ProfileIdentityCard(
     accentColor: Color,
     hasAvatarChoices: Boolean,
 ) {
-    NuvioSurfaceCard {
+    SpCard {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(120.dp)
                         .clip(CircleShape)
                         .background(
                             if (selectedAvatar != null || customAvatarUrl != null) {
@@ -425,14 +496,14 @@ private fun ProfileIdentityCard(
                         AsyncImage(
                             model = customAvatarUrl,
                             contentDescription = name,
-                            modifier = Modifier.size(88.dp).clip(CircleShape),
+                            modifier = Modifier.size(120.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop,
                         )
                     } else if (selectedAvatar != null) {
                         AsyncImage(
                             model = avatarImageUrl(selectedAvatar),
                             contentDescription = selectedAvatar.displayName,
-                            modifier = Modifier.size(88.dp).clip(CircleShape),
+                            modifier = Modifier.size(120.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop,
                         )
                     } else if (name.isNotBlank()) {
@@ -453,8 +524,9 @@ private fun ProfileIdentityCard(
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         text = name.ifBlank {
@@ -502,6 +574,7 @@ private fun ProfileIdentityCard(
                 value = name,
                 onValueChange = onNameChange,
                 placeholder = stringResource(Res.string.profile_name_placeholder),
+                shape = CircleShape,
             )
 
             ProfileOptionRow(
