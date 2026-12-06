@@ -150,69 +150,6 @@ object HomeCatalogSettingsSyncService {
             val jsonElement = mergedSharedPayloadJson(token, payload)
 
             AppwriteUserData.writeJson("homecatalog_${token.profileId}_$HOME_CATALOG_SHARED_SYNC_PLATFORM", jsonElement)
-            cachedSharedSettings = CachedSharedSettings(
-                token = pullToken,
-                settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { },
-            )
-            val remotePayload = remoteBlob?.let { blob ->
-                decodePayloadPreservingLocalDefaults(blob.settingsJson, localPayload)
-            }
-
-            if (remoteBlob == null) {
-                log.i { "pullFromServer — no remote home catalog settings found; preserving local" }
-                markInitialPullComplete(pullToken)
-                return
-            }
-
-            if (remotePayload == null) {
-                log.w { "pullFromServer — failed to parse remote home catalog settings" }
-                markInitialPullComplete(pullToken)
-                return
-            }
-
-            if (remotePayload.items.isEmpty()) {
-                log.i { "pullFromServer — remote has empty items, preserving local catalog order" }
-                applyRemotePayload(remotePayload)
-                markInitialPullComplete(pullToken)
-                return
-            }
-
-            applyRemotePayload(remotePayload)
-            log.i { "pullFromServer — applied ${remotePayload.items.size} items from remote" }
-            markInitialPullComplete(pullToken)
-        }.onFailure { e ->
-            isSyncingFromRemote = false
-            log.e(e) { "pullFromServer — FAILED" }
-        }
-    }
-
-    fun triggerPush() {
-        val requestedToken = currentPullToken()
-        if (requestedToken == null || !hasCompletedInitialPull(requestedToken)) {
-            log.d { "triggerPush — skipped before initial home catalog pull completed" }
-            return
-        }
-        pushJob?.cancel()
-        pushJob = scope.launch {
-            delay(500)
-            if (isSyncingFromRemote) return@launch
-            if (currentPullToken() != requestedToken) return@launch
-            pushToRemote(requestedToken)
-        }
-    }
-
-    private suspend fun pushToRemote(token: PullToken) {
-        runCatching {
-            val payload = HomeCatalogSettingsRepository.exportToSyncPayload()
-            val jsonElement = mergedSharedPayloadJson(token, payload)
-
-            val params = buildJsonObject {
-                put("p_profile_id", token.profileId)
-                put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
-                put("p_settings_json", jsonElement)
-                putSyncOriginClientId()
-            }
-            SupabaseProvider.client.postgrest.rpc("sync_push_home_catalog_settings", params)
             cachedSharedSettings = CachedSharedSettings(token = token, settingsJson = jsonElement)
             log.d { "pushToRemote — success" }
         }.onFailure { e ->
