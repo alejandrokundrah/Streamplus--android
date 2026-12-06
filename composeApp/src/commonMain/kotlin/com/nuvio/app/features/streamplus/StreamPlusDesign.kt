@@ -262,5 +262,23 @@ internal fun SpTheme(content: @Composable () -> Unit) {
         onPrimary = SpColors.Background,
         outlineVariant = SpColors.Dashed,
     )
-    androidx.compose.material3.MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    val tokens = com.nuvio.app.core.ui.LocalNuvioThemeTokens.current
+    val spTokens = tokens.copy(
+        colors = tokens.colors.copy(
+            background = SpColors.Background,
+            surface = SpColors.Surface,
+            surfaceElevated = SpColors.Surface,
+            surfaceCard = SpColors.Surface,
+            surfaceSheet = SpColors.Surface,
+            surfaceDialog = SpColors.SurfaceRaised,
+            textPrimary = SpColors.TextPrimary,
+            textMuted = SpColors.TextMuted,
+            borderSubtle = SpColors.Divider,
+        ),
+    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.nuvio.app.core.ui.LocalNuvioThemeTokens provides spTokens,
+    ) {
+        androidx.compose.material3.MaterialTheme(colorScheme = colors, typography = typography, content = content)
+    }
 }
