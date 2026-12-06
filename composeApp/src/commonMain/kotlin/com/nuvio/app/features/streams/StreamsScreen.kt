@@ -858,26 +858,45 @@ private fun LazyListScope.streamSection(
                 stream.needsLocalDebridResolve &&
                     !AppFeaturePolicy.p2pEnabled &&
                     !(debridEnabled && stream.isAddonDebridCandidate)
-            StreamCard(
-                stream = stream,
-                enabled = isSelectable || isUnsupportedTorrentStream,
-                appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
-                showFileSizeBadges = showFileSizeBadges,
-                showAddonLogo = showAddonLogo,
-                badgePlacement = badgePlacement,
-                onClick = {
-                    if (isSelectable) {
-                        onStreamSelected(stream, resumePositionMs, resumeProgressFraction)
-                    } else if (isUnsupportedTorrentStream) {
-                        NuvioToastController.show(torrentNotSupportedText)
+            val canDownload = stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate
+            androidx.compose.foundation.layout.Box {
+                StreamCard(
+                    stream = stream,
+                    enabled = isSelectable || isUnsupportedTorrentStream,
+                    appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
+                    showFileSizeBadges = showFileSizeBadges,
+                    showAddonLogo = showAddonLogo,
+                    badgePlacement = badgePlacement,
+                    onClick = {
+                        if (isSelectable) {
+                            onStreamSelected(stream, resumePositionMs, resumeProgressFraction)
+                        } else if (isUnsupportedTorrentStream) {
+                            NuvioToastController.show(torrentNotSupportedText)
+                        }
+                    },
+                    onLongClick = {
+                        if (stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate) {
+                            onStreamLongPress(stream)
+                        }
+                    },
+                )
+                if (canDownload) {
+                    androidx.compose.material3.IconButton(
+                        onClick = { onStreamLongPress(stream) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 2.dp, end = 2.dp)
+                            .size(40.dp),
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = stringResource(Res.string.streams_download_file),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
-                },
-                onLongClick = {
-                    if (stream.playableDirectUrl != null || stream.shouldOpenExternally || stream.isAddonDebridCandidate) {
-                        onStreamLongPress(stream)
-                    }
-                },
-            )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
         }
     }
