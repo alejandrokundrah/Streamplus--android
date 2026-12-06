@@ -145,7 +145,7 @@ object ProfileRepository {
                 val payloadStr = row["payloadJson"]?.jsonPrimitive?.content
                 if (!payloadStr.isNullOrBlank()) {
                     // The pinHash column is the source of truth; the saved payload can hold a stale pinEnabled flag.
-                    val hasPin = !row["pinHash"]?.jsonPrimitive?.content.isNullOrBlank()
+                    val hasPin = isRealPinHash(row["pinHash"]?.jsonPrimitive?.content)
                     runCatching { json.decodeFromString<NuvioProfile>(payloadStr) }.getOrNull()
                         ?.copy(pinEnabled = hasPin)
                 } else {
@@ -159,7 +159,7 @@ object ProfileRepository {
                         avatarId = row["avatarId"]?.jsonPrimitive?.content,
                         avatarUrl = row["avatarUrl"]?.jsonPrimitive?.content,
                         profileBackgroundId = row["backgroundId"]?.jsonPrimitive?.content,
-                        pinEnabled = !row["pinHash"]?.jsonPrimitive?.content.isNullOrBlank(),
+                        pinEnabled = isRealPinHash(row["pinHash"]?.jsonPrimitive?.content),
                         updatedAt = row["updatedAt"]?.jsonPrimitive?.content.orEmpty(),
                     )
                 }
@@ -283,7 +283,7 @@ object ProfileRepository {
                     profileBackgroundUrl = payload.profileBackgroundUrl,
                     usesPrimaryAddons = payload.usesPrimaryAddons,
                     usesPrimaryPlugins = payload.usesPrimaryPlugins,
-                    pinEnabled = !existingPinHash.isNullOrBlank(),
+                    pinEnabled = isRealPinHash(existingPinHash),
                     updatedAt = now,
                 )
                 val data = buildJsonObject {
@@ -294,7 +294,7 @@ object ProfileRepository {
                     payload.avatarUrl?.let { put("avatarUrl", it) }
                     payload.profileBackgroundId?.let { put("backgroundId", it) }
                     put("isKids", false)
-                    if (!existingPinHash.isNullOrBlank()) put("pinHash", existingPinHash)
+                    if (isRealPinHash(existingPinHash)) put("pinHash", existingPinHash!!)
                     put("updatedAt", now)
                     put("payloadJson", json.encodeToString(profile))
                 }
@@ -743,3 +743,9 @@ data class ProfileLockState(
     @kotlinx.serialization.SerialName("pin_enabled") val pinEnabled: Boolean = false,
     @kotlinx.serialization.SerialName("pin_locked_until") val pinLockedUntil: String? = null,
 )
+
+/** A stored PIN looks like "salt:digest". Anything else (empty, "null", a column default) means no PIN. */
+internal fun isRealPinHash(value: String?): Boolean {
+    val parts = value?.trim()?.split(':', limit = 2) ?: return false
+    return parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()
+}
