@@ -1,5 +1,6 @@
 package com.nuvio.app.features.streamplus
 
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -184,6 +185,28 @@ internal fun StreamPlusProfileScreen(
                         val handle = name.lowercase().filter { it.isLetterOrDigit() }
                         if (handle.isNotEmpty()) {
                             SpText("@$handle", 22.sp, color = SpColors.TextMuted)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .padding(top = 16.dp)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(SpColors.Surface)
+                                .clickable { onDownloadsClick() }
+                                .padding(horizontal = 22.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = SpColors.TextPrimary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            SpText(
+                                text = stringResource(Res.string.compose_settings_root_downloads_title),
+                                size = 17.sp,
+                                weight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
