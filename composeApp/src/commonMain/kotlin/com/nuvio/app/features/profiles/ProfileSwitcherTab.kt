@@ -673,7 +673,7 @@ private fun PopupProfileBubble(
             ) {
                 if (avatarImageUrl != null) {
                     AsyncImage(
-                        model = avatarImageUrl,
+                        model = rememberAvatarImageModel(avatarImageUrl),
                         contentDescription = profile.name,
                         modifier = Modifier.size(48.dp).clip(tokens.shapes.avatar),
                         contentScale = ContentScale.Crop,
@@ -791,7 +791,7 @@ fun ActiveProfileMiniAvatar(
     ) {
         if (avatarImageUrl != null) {
             AsyncImage(
-                model = avatarImageUrl,
+                model = rememberAvatarImageModel(avatarImageUrl),
                 contentDescription = profile.name,
                 modifier = Modifier.size(size.dp).clip(tokens.shapes.avatar),
                 contentScale = ContentScale.Crop,

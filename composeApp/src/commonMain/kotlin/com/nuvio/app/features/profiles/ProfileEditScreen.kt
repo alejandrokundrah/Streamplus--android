@@ -218,7 +218,6 @@ fun ProfileEditScreen(
                 selectedAvatar = visibleAvatarItem,
                 customAvatarUrl = customAvatarUrl,
                 accentColor = previewAccent,
-                hasAvatarChoices = avatars.isNotEmpty(),
             )
         }
 
@@ -286,37 +285,6 @@ fun ProfileEditScreen(
                             },
                         )
                     }
-                }
-            }
-        }
-
-        item {
-            SpCard {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = stringResource(Res.string.profile_choose_avatar),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = selectedAvatarItem?.displayName
-                            ?: if (avatars.isEmpty()) {
-                                stringResource(Res.string.profile_loading_avatars)
-                            } else {
-                                stringResource(Res.string.profile_select_avatar)
-                            },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    AvatarPicker(
-                        avatars = avatars,
-                        selectedAvatarId = selectedAvatarId.takeIf { customAvatarUrl == null },
-                        onAvatarSelected = { avatar ->
-                            avatarUrl = ""
-                            selectedAvatarId = avatar.id
-                        },
-                    )
                 }
             }
         }
@@ -487,8 +455,9 @@ private fun ProfileIdentityCard(
     selectedAvatar: AvatarCatalogItem?,
     customAvatarUrl: String?,
     accentColor: Color,
-    hasAvatarChoices: Boolean,
 ) {
+    var customLoadFailed by remember(customAvatarUrl) { mutableStateOf(false) }
+    val showsCustomImage = customAvatarUrl != null && !customLoadFailed
     SpCard {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(
@@ -501,7 +470,7 @@ private fun ProfileIdentityCard(
                         .size(120.dp)
                         .clip(CircleShape)
                         .background(
-                            if (selectedAvatar != null || customAvatarUrl != null) {
+                            if (selectedAvatar != null || showsCustomImage) {
                                 accentColor
                             } else {
                                 accentColor.copy(alpha = 0.18f)
@@ -509,7 +478,7 @@ private fun ProfileIdentityCard(
                         )
                         .border(
                             width = 2.dp,
-                            color = if (selectedAvatar == null && customAvatarUrl == null) {
+                            color = if (selectedAvatar == null && !showsCustomImage) {
                                 accentColor.copy(alpha = 0.35f)
                             } else {
                                 Color.Transparent
@@ -518,14 +487,15 @@ private fun ProfileIdentityCard(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (customAvatarUrl != null) {
+                    if (customAvatarUrl != null && showsCustomImage) {
                         AsyncImage(
-                            model = customAvatarUrl,
+                            model = rememberAvatarImageModel(customAvatarUrl),
                             contentDescription = name,
                             modifier = Modifier.size(120.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop,
                             onError = {
-                                NuvioToastController.show("That link isn't a picture. Use a direct image link (ends in .jpg or .png) or tap Upload image.")
+                                customLoadFailed = true
+                                NuvioToastController.show("That picture couldn't be loaded. Check the link, or tap Upload image to try again.")
                             },
                         )
                     } else if (selectedAvatar != null) {
@@ -583,19 +553,21 @@ private fun ProfileIdentityCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = when {
-                            customAvatarUrl != null -> stringResource(Res.string.profile_custom_avatar_selected)
-                            selectedAvatar != null -> stringResource(
-                                Res.string.profile_avatar_selected,
-                                selectedAvatar.displayName,
-                            )
-                            hasAvatarChoices -> stringResource(Res.string.profile_choose_avatar_below)
-                            else -> stringResource(Res.string.profile_avatar_options_pending)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val avatarStatus = when {
+                        customAvatarUrl != null -> stringResource(Res.string.profile_custom_avatar_selected)
+                        selectedAvatar != null -> stringResource(
+                            Res.string.profile_avatar_selected,
+                            selectedAvatar.displayName,
+                        )
+                        else -> null
+                    }
+                    if (avatarStatus != null) {
+                        Text(
+                            text = avatarStatus,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
