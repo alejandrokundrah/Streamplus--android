@@ -6,13 +6,14 @@ import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.library.LibraryItem
 import com.nuvio.app.features.library.toMetaPreview
 import com.nuvio.app.features.watched.WatchedItem
+import com.nuvio.app.features.watched.watchedItemTypeAliases
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
 
 internal data class SpProfileTitle(
     val preview: MetaPreview,
     val imageUrl: String?,
 ) {
-    val key: String get() = "${preview.type}:${preview.id}"
+    val key: String get() = titleKey(preview.type, preview.id)
 }
 
 internal data class SpProfileSummary(
@@ -28,8 +29,25 @@ internal data class SpProfileSummary(
 
 private const val ActivityLimit = 40
 
-private fun isSeriesType(type: String): Boolean =
-    type.equals("series", ignoreCase = true) || type.equals("tv", ignoreCase = true)
+/**
+ * Collapses the spellings the app and the tracking services use for the same kind of title
+ * ("film" for "movie"; "show", "tv", "tvshow" and "anime" for "series") into one, the same way the
+ * watched badges do, so a title counts as watched wherever it is shown.
+ */
+private fun canonicalType(type: String): String {
+    val normalized = type.trim().lowercase()
+    return when {
+        normalized in watchedItemTypeAliases("movie") -> "movie"
+        normalized in watchedItemTypeAliases("series") -> "series"
+        else -> normalized
+    }
+}
+
+private fun isMovieType(type: String): Boolean = canonicalType(type) == "movie"
+
+private fun isSeriesType(type: String): Boolean = canonicalType(type) == "series"
+
+private fun titleKey(type: String, id: String): String = "${canonicalType(type)}:$id"
 
 internal fun spProfileSummary(
     saved: List<LibraryItem>,
@@ -74,15 +92,15 @@ internal fun spProfileSummary(
         .distinctBy { it.key }
 
     val startedKeys = HashSet<String>().apply {
-        progress.forEach { add("${it.parentMetaType}:${it.parentMetaId}") }
-        watched.forEach { add("${it.type}:${it.id}") }
+        progress.forEach { add(titleKey(it.parentMetaType, it.parentMetaId)) }
+        watched.forEach { add(titleKey(it.type, it.id)) }
     }
 
     val completedProgress = progress.filter { it.isEffectivelyCompleted }
     val watchedMovieKeys = buildSet {
-        watched.filter { it.type.equals("movie", ignoreCase = true) }
+        watched.filter { isMovieType(it.type) }
             .forEach { add("movie:${it.id}") }
-        completedProgress.filter { it.parentMetaType.equals("movie", ignoreCase = true) }
+        completedProgress.filter { isMovieType(it.parentMetaType) }
             .forEach { add("movie:${it.parentMetaId}") }
     }
     val watchedSeriesKeys = buildSet {
@@ -92,7 +110,7 @@ internal fun spProfileSummary(
             .forEach { add("series:${it.parentMetaId}") }
     }
     val collectionKeys = (saved + shelves.flatMap { it.items })
-        .map { "${it.type.lowercase()}:${it.id}" }
+        .map { titleKey(it.type, it.id) }
         .toSet()
 
     val completedDownloads = downloads

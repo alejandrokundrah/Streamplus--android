@@ -18,7 +18,7 @@ class StreamPlusProfileSummaryTest {
             WatchedItem(id = "tt9", type = "series", name = "Show", season = 1, episode = 2, markedAtEpochMs = 5L),
         )
 
-        val summary = spProfileSummary(saved, watched, progress = emptyList(), downloads = emptyList())
+        val summary = spProfileSummary(saved = saved, watched = watched, progress = emptyList(), downloads = emptyList())
 
         assertEquals(1, summary.moviesWatched)
         assertEquals(1, summary.seriesWatched)
