@@ -1,5 +1,6 @@
 package com.nuvio.app
 
+import com.nuvio.app.features.streamplus.SpTheme
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
@@ -1639,6 +1640,7 @@ internal fun MainAppContent(
                     }
                 }
                 entry<SettingsPageRoute> { route ->
+                    SpTheme {
                     SettingsRootDestination(
                         route = route,
                         navController = navController,
@@ -1651,6 +1653,7 @@ internal fun MainAppContent(
                             AppFeaturePolicy.inAppUpdaterEnabled && AppUpdaterPlatform.isDebugBuild
                         ) appUpdaterController::showDebugTestUpdate else null,
                     )
+                    }
                 }
                 entry<DownloadsRoute> { route ->
                     DownloadsDestination(

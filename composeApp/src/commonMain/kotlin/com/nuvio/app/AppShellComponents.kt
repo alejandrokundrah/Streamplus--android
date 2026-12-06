@@ -23,6 +23,7 @@ import com.nuvio.app.features.library.LibrarySortOption
 import com.nuvio.app.features.search.SearchScreen
 import com.nuvio.app.features.settings.SettingsScreen
 import com.nuvio.app.features.streamplus.SpTabWithDetail
+import com.nuvio.app.features.streamplus.SpTheme
 import com.nuvio.app.features.streamplus.StreamPlusCollectionScreen
 import com.nuvio.app.features.streamplus.StreamPlusProfileScreen
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
@@ -203,29 +204,31 @@ internal fun AppTabHost(
                         )
                     },
                     detail = { closeDetail ->
+                        SpTheme {
                         SettingsScreen(
-                            modifier = Modifier.fillMaxSize(),
-                            rootActionRequests = requests.settingsRootActionRequests,
-                            requestedPageName = state.requestedSettingsPageName,
-                            onRequestedPageConsumed = actions.onRequestedSettingsPageConsumed,
-                            rootActionsEnabled = state.rootActionsEnabled,
-                            isSelectedTab = selectedTab == AppScreenTab.Settings,
-                            onNavigatePage = actions.onSettingsPageClick,
-                            onSwitchProfile = actions.onSwitchProfile,
-                            onHomescreenClick = actions.onHomescreenSettingsClick,
-                            onMetaScreenClick = actions.onMetaScreenSettingsClick,
-                            onContinueWatchingClick = actions.onContinueWatchingSettingsClick,
-                            onAddonsClick = actions.onAddonsSettingsClick,
-                            onPluginsClick = actions.onPluginsSettingsClick,
-                            onAccountClick = actions.onAccountSettingsClick,
-                            onSupportersContributorsClick = actions.onSupportersContributorsSettingsClick,
-                            onLicensesAttributionsClick = actions.onLicensesAttributionsSettingsClick,
-                            onCheckForUpdatesClick = actions.onCheckForUpdatesClick,
-                            onTestUpdateBannerClick = actions.onTestUpdateBannerClick,
-                            onCollectionsClick = actions.onCollectionsSettingsClick,
-                            onWatchPartyClick = actions.onWatchPartySettingsClick,
-                            onRootBack = closeDetail,
-                        )
+                                modifier = Modifier.fillMaxSize(),
+                                rootActionRequests = requests.settingsRootActionRequests,
+                                requestedPageName = state.requestedSettingsPageName,
+                                onRequestedPageConsumed = actions.onRequestedSettingsPageConsumed,
+                                rootActionsEnabled = state.rootActionsEnabled,
+                                isSelectedTab = selectedTab == AppScreenTab.Settings,
+                                onNavigatePage = actions.onSettingsPageClick,
+                                onSwitchProfile = actions.onSwitchProfile,
+                                onHomescreenClick = actions.onHomescreenSettingsClick,
+                                onMetaScreenClick = actions.onMetaScreenSettingsClick,
+                                onContinueWatchingClick = actions.onContinueWatchingSettingsClick,
+                                onAddonsClick = actions.onAddonsSettingsClick,
+                                onPluginsClick = actions.onPluginsSettingsClick,
+                                onAccountClick = actions.onAccountSettingsClick,
+                                onSupportersContributorsClick = actions.onSupportersContributorsSettingsClick,
+                                onLicensesAttributionsClick = actions.onLicensesAttributionsSettingsClick,
+                                onCheckForUpdatesClick = actions.onCheckForUpdatesClick,
+                                onTestUpdateBannerClick = actions.onTestUpdateBannerClick,
+                                onCollectionsClick = actions.onCollectionsSettingsClick,
+                                onWatchPartyClick = actions.onWatchPartySettingsClick,
+                                onRootBack = closeDetail,
+                            )
+                    }
                     },
                 )
             }
