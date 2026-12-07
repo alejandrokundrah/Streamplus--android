@@ -3,6 +3,7 @@ package com.nuvio.app.features.catalog
 import com.nuvio.app.features.addons.AddonCatalog
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.addons.retryOnTransientServerError
 import com.nuvio.app.features.home.HomeCatalogParser
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.stableKey
@@ -46,10 +47,12 @@ private suspend fun deduplicatedHttpGetText(
             inflightRequestScope.launch {
                 try {
                     created.complete(
-                        fetchAddonResponseText(
-                            url = url,
-                            forceRefresh = forceRefresh,
-                        ),
+                        retryOnTransientServerError {
+                            fetchAddonResponseText(
+                                url = url,
+                                forceRefresh = forceRefresh,
+                            )
+                        },
                     )
                 } catch (error: Throwable) {
                     created.completeExceptionally(error)

@@ -1634,6 +1634,7 @@
     <string name="discover_catalog_context">%1$s • %2$s</string>
     <string name="discover_empty_load_failed_message">The selected catalog failed to return discover items.</string>
     <string name="discover_empty_load_failed_title">Could not load discover</string>
+    <string name="discover_error_server_unavailable">The catalog server is temporarily unavailable (HTTP %1$d). Please try again in a moment.</string>
     <string name="discover_empty_no_catalogs_message">Your enabled addons do not provide catalogs that can be shown in Discover.</string>
     <string name="discover_empty_no_catalogs_title">No discover catalogs</string>
     <string name="discover_empty_no_results_message">The selected catalog and filters did not return any items.</string>

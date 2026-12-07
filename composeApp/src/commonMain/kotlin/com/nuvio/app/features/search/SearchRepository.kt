@@ -3,6 +3,7 @@ package com.nuvio.app.features.search
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.i18n.localizedMediaTypeLabel
 import com.nuvio.app.features.addons.AddonCatalog
+import com.nuvio.app.features.addons.HttpStatusException
 import com.nuvio.app.features.addons.AddonExtraProperty
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.enabledAddons
@@ -624,7 +625,11 @@ object SearchRepository {
                         isLoading = false,
                         nextSkip = null,
                         emptyStateReason = DiscoverEmptyStateReason.RequestFailed,
-                        errorMessage = error.message ?: getString(Res.string.discover_empty_load_failed_message),
+                        errorMessage = (error as? HttpStatusException)
+                            ?.takeIf { it.isServerError }
+                            ?.let { getString(Res.string.discover_error_server_unavailable, it.statusCode) }
+                            ?: error.message
+                            ?: getString(Res.string.discover_empty_load_failed_message),
                     )
                 },
             )
