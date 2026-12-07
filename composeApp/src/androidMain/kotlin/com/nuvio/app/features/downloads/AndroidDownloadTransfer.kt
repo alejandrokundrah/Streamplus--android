@@ -1,5 +1,6 @@
 package com.nuvio.app.features.downloads
 
+import com.nuvio.app.features.player.PlayerPlaybackNetworking
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -10,8 +11,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import okhttp3.Call
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 internal val downloadHttpClient = OkHttpClient.Builder()
     .connectTimeout(60, TimeUnit.SECONDS)
@@ -19,7 +22,34 @@ internal val downloadHttpClient = OkHttpClient.Builder()
     .writeTimeout(60, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
+    .addInterceptor(DownloadUserAgentFallbackInterceptor())
     .build()
+
+/** Statuses hosts use to turn away a request because of its User-Agent. */
+internal val DownloadUserAgentRejectionCodes = setOf(400, 403, 428)
+
+/**
+ * Some hosts refuse a browser User-Agent (or the request as a whole) but accept the player's own
+ * fallback agent. The player already retries that way; do the same for downloads so a stream that
+ * plays can also be saved. An add-on's own non-browser User-Agent is never replaced.
+ */
+internal class DownloadUserAgentFallbackInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val response = chain.proceed(request)
+        if (response.code !in DownloadUserAgentRejectionCodes ||
+            !PlayerPlaybackNetworking.isBrowserUserAgent(request.header("User-Agent"))
+        ) {
+            return response
+        }
+        response.close()
+        return chain.proceed(
+            request.newBuilder()
+                .header("User-Agent", PlayerPlaybackNetworking.FALLBACK_USER_AGENT)
+                .build(),
+        )
+    }
+}
 
 internal class DownloadHttpException(val statusCode: Int) : IOException("Download failed: HTTP $statusCode")
 
@@ -48,6 +78,11 @@ internal suspend fun transferAndroidDownload(
                             !key.equals("Accept-Encoding", true)) header(key, value)
                     }
                     header("Accept-Encoding", "identity")
+                    // Same browser User-Agent the player sends when the add-on does not set one;
+                    // OkHttp's default "okhttp/x.y" is turned away by many hosts.
+                    if (item.sourceHeaders.keys.none { it.equals("User-Agent", true) }) {
+                        header("User-Agent", PlayerPlaybackNetworking.DEFAULT_USER_AGENT)
+                    }
                     if (offset > 0L) {
                         header("Range", "bytes=$offset-")
                         validator?.let { header("If-Range", it) }

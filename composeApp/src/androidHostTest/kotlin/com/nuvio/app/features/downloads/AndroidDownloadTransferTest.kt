@@ -120,6 +120,47 @@ class AndroidDownloadTransferTest {
     }
 
     @Test
+    fun sendsTheBrowserUserAgentWhenTheAddonSetsNone(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("ok"))
+            transferAndroidDownload(downloadItem(server.url("/video").toString()), temporary.newFolder(),
+                null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            val agent = server.takeRequest().getHeader("User-Agent").orEmpty()
+            assertTrue(agent.startsWith("Mozilla/"), agent)
+        }
+    }
+
+    @Test
+    fun retriesWithTheFallbackAgentWhenAHostRejectsTheBrowserAgent(): Unit = runBlocking {
+        for (rejection in listOf(400, 403, 428)) {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(rejection))
+                server.enqueue(MockResponse().setBody("ok"))
+                val output = transferAndroidDownload(downloadItem(server.url("/video").toString()),
+                    temporary.newFolder(), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+                assertEquals("ok", output.readText())
+                assertTrue(server.takeRequest().getHeader("User-Agent").orEmpty().startsWith("Mozilla/"))
+                assertEquals("StreamplusPlayer/1.0", server.takeRequest().getHeader("User-Agent"))
+            }
+        }
+    }
+
+    @Test
+    fun keepsAnAddonsOwnUserAgentAndDoesNotRetryIt(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(403))
+            val item = downloadItem(server.url("/video").toString())
+                .copy(sourceHeaders = mapOf("User-Agent" to "MyAddon/1.0"))
+            val error = assertFailsWith<DownloadHttpException> {
+                transferAndroidDownload(item, temporary.newFolder(), null, onHeaders = { _, _ -> }, onProgress = { _, _ -> })
+            }
+            assertEquals(403, error.statusCode)
+            assertEquals("MyAddon/1.0", server.takeRequest().getHeader("User-Agent"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
     fun retryPolicyDistinguishesTransientAndPermanentFailures() {
         assertTrue(shouldRetryAndroidDownload(IOException("connection lost"), 0))
         assertTrue(shouldRetryAndroidDownload(DownloadHttpException(503), 0))
