@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,6 +42,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.action_delete
@@ -53,6 +55,10 @@ import nuvio.composeapp.generated.resources.downloads_empty_title
 import nuvio.composeapp.generated.resources.downloads_episodes
 import nuvio.composeapp.generated.resources.downloads_open_directory
 import nuvio.composeapp.generated.resources.downloads_open_directory_failed
+import nuvio.composeapp.generated.resources.downloads_save_to_downloads
+import nuvio.composeapp.generated.resources.downloads_save_to_downloads_failed
+import nuvio.composeapp.generated.resources.downloads_saved_to_downloads
+import nuvio.composeapp.generated.resources.downloads_saving_to_downloads
 import nuvio.composeapp.generated.resources.downloads_pause_all
 import nuvio.composeapp.generated.resources.downloads_resume_all
 import nuvio.composeapp.generated.resources.downloads_section_active
@@ -98,6 +104,10 @@ fun DownloadsScreen(
         { item: DownloadItem -> item.watchStatus(watchProgressState) }
     }
     val openDownloadsDirectoryFailedText = stringResource(Res.string.downloads_open_directory_failed)
+    val savingToDownloadsText = stringResource(Res.string.downloads_saving_to_downloads)
+    val savedToDownloadsText = stringResource(Res.string.downloads_saved_to_downloads)
+    val saveToDownloadsFailedText = stringResource(Res.string.downloads_save_to_downloads_failed)
+    val coroutineScope = rememberCoroutineScope()
     val selectedShowTitle = remember(selectedShowId, uiState.items) {
         selectedShowId?.let { showId ->
             uiState.items.firstOrNull { it.isEpisode && it.parentMetaId == showId }?.title
@@ -175,6 +185,19 @@ fun DownloadsScreen(
         onToggleTransfer = { actionsItem?.toggleTransfer() },
         onOpenDetails = { actionsItem?.let(onOpenDetails) },
         onDelete = { deleteItemId = actionsItem?.id },
+        onSaveToDownloads = if (DownloadsPlatformDownloader.supportsSaveToDeviceDownloads) {
+            {
+                actionsItem?.let { item ->
+                    coroutineScope.launch {
+                        NuvioToastController.show(savingToDownloadsText)
+                        val saved = DownloadsPlatformDownloader.saveToDeviceDownloads(item.localFileUri, item.fileName)
+                        NuvioToastController.show(if (saved) savedToDownloadsText else saveToDownloadsFailedText)
+                    }
+                }
+            }
+        } else {
+            null
+        },
     )
 
     val deleteItem = deleteItemId?.let { id -> uiState.items.firstOrNull { it.id == id } }

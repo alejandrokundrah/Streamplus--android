@@ -30,4 +30,13 @@ internal expect object DownloadsPlatformDownloader {
     fun resolveLocalFileUri(localFileUri: String?, destinationFileName: String): String?
 
     fun openDownloadsDirectory(): Boolean
+
+    /** True where a finished download can be copied into the phone's public Downloads folder. */
+    val supportsSaveToDeviceDownloads: Boolean
+
+    /**
+     * Copies a finished download into the phone's public Downloads folder (in a Streamplus folder)
+     * so file managers and other apps can see it. Returns false if it could not be saved.
+     */
+    suspend fun saveToDeviceDownloads(localFileUri: String?, displayName: String): Boolean
 }

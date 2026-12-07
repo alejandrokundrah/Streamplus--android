@@ -198,6 +198,10 @@ internal actual object DownloadsPlatformDownloader {
         )
         return true
     }
+
+    actual val supportsSaveToDeviceDownloads: Boolean = false
+
+    actual suspend fun saveToDeviceDownloads(localFileUri: String?, displayName: String): Boolean = false
 }
 
 private class IosDownloadsTaskHandle(

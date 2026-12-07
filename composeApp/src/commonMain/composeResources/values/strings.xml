@@ -639,6 +639,10 @@
     <string name="downloads_empty_title">No downloads yet</string>
     <string name="downloads_open_directory">Open downloads folder</string>
     <string name="downloads_open_directory_failed">Couldn&apos;t open downloads folder</string>
+    <string name="downloads_save_to_downloads">Save to Downloads</string>
+    <string name="downloads_saving_to_downloads">Saving to Downloads…</string>
+    <string name="downloads_saved_to_downloads">Saved to Downloads/Streamplus</string>
+    <string name="downloads_save_to_downloads_failed">Couldn&apos;t save to Downloads</string>
     <string name="downloads_pause_all">Pause all</string>
     <string name="downloads_resume_all">Resume all</string>
     <string name="downloads_section_active">Active</string>
